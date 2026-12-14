@@ -40,7 +40,7 @@ jobs:
       - name: Check out with LF line endings
         shell: pwsh
         run: git config --global core.autocrlf false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Microsoft MPI
         if: matrix.variant == 'mpi'
@@ -49,6 +49,7 @@ jobs:
           mpi: msmpi
 
       - uses: msys2/setup-msys2@v2
+        id: msys2
         with:
           msystem: UCRT64
           update: true
@@ -76,7 +77,7 @@ jobs:
         run: bash scripts/6_smoke_test.sh
 
       - name: Collect logs
-        if: always()
+        if: always() && steps.msys2.outcome == 'success'
         run: |
           source scripts/env.sh
           mkdir -p ci-logs
@@ -84,14 +85,14 @@ jobs:
              "$BLD"/ctest_failed.txt "$WORK"/deps-*.log ci-logs/ 2>/dev/null || true
           cp "$BLD"/CMakeFiles/CMakeConfigureLog.yaml ci-logs/ 2>/dev/null || true
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: logs-${{ matrix.variant }}
           path: ci-logs
           if-no-files-found: ignore
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: SIESTA-win64-${{ matrix.variant }}
           path: dist/SIESTA-*
