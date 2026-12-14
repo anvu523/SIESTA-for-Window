@@ -55,26 +55,26 @@ jobs:
           update: true
 
       - name: Toolchain and libraries
-        run: bash scripts/1_setup_msys2.sh
+        run: bash scripts/ci_run.sh 1_setup_msys2.sh
 
       - name: SIESTA source and patches
-        run: bash scripts/2_get_source.sh
+        run: bash scripts/ci_run.sh 2_get_source.sh
 
       - name: Parallel NetCDF (HDF5, netCDF-C, netCDF-Fortran)
         if: matrix.variant == 'mpi'
-        run: bash scripts/2b_netcdf_parallel.sh
+        run: bash scripts/ci_run.sh 2b_netcdf_parallel.sh
 
       - name: Build
-        run: bash scripts/3_build.sh
+        run: bash scripts/ci_run.sh 3_build.sh
 
       - name: Test suite
-        run: bash scripts/4_test.sh
+        run: bash scripts/ci_run.sh 4_test.sh
 
       - name: Package
-        run: bash scripts/5_package.sh
+        run: bash scripts/ci_run.sh 5_package.sh
 
       - name: Smoke test of the package without MSYS2
-        run: bash scripts/6_smoke_test.sh
+        run: bash scripts/ci_run.sh 6_smoke_test.sh
 
       - name: Collect logs
         if: always() && steps.msys2.outcome == 'success'
