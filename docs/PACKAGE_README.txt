@@ -23,11 +23,18 @@ How to run (PowerShell)
 
 In cmd.exe the classic form also works:  siesta.exe < my_system.fdf > my_system.out
 
+Also included
+-------------
+The QM/MM driver siesta_qmmm (also with "QMMM.Driver.Type pipe") and the
+"pipes" way of running SIESTA as a subroutine. On Windows the pipes are
+emulated; siesta.exe is started directly and is looked up in the folder of the
+calling program, the working folder and PATH.
+
 Not available in this build
 ---------------------------
-- MPI (and therefore ScaLAPACK, ELPA, ELSI, PEXSI). Use OpenMP threads.
-- The QM/MM driver siesta_qmmm and "QMMM.Driver.Type pipe": they need POSIX
-  named pipes (mkfifo). They stop with an error message instead of hanging.
+- MPI (and therefore ScaLAPACK, ELPA, ELSI). Use OpenMP threads, or the
+  separate MPI package (SIESTA-5.4.2-win64-mpi).
+- PEXSI.
 
 The first run after unpacking can be slow while Windows Defender scans the
 new .exe and .dll files.
@@ -47,5 +54,5 @@ Day la ban SIESTA chay truc tiep tren Windows, khong can WSL.
 2. Vao thu muc co tep .fdf va cac tep gia the (.psf/.psml).
 3. Chay:   $env:OMP_NUM_THREADS = 6
            siesta.exe ten_bai.fdf > ten_bai.out
-Ban nay khong co MPI (dung OpenMP) va khong chay duoc trinh dieu khien QM/MM
-siesta_qmmm.
+Ban nay khong co MPI (dung OpenMP, hoac dung goi rieng SIESTA-5.4.2-win64-mpi).
+Trinh dieu khien QM/MM siesta_qmmm chay duoc.

@@ -8,5 +8,20 @@ pacman -S --needed --noconfirm \
   $P-gcc $P-gcc-fortran $P-cmake $P-ninja $P-pkgconf \
   $P-openblas $P-libxc $P-netcdf-fortran $P-fftw \
   $P-python $P-python-ruamel-yaml
+if [ "$SIESTA_VARIANT" = mpi ]; then
+  # MS-MPI headers/import libraries and ScaLAPACK
+  pacman -S --needed --noconfirm $P-msmpi $P-scalapack
+  if ! command -v mpiexec >/dev/null 2>&1; then
+    cat >&2 <<'EOT'
+ERROR: the Microsoft MPI runtime (mpiexec.exe, msmpi.dll) is not installed.
+Install it once (this needs administrator rights), e.g. from PowerShell:
+    winget install -e --id Microsoft.msmpi
+or download msmpisetup.exe from Microsoft, then open a new UCRT64 shell
+and run this script again.
+EOT
+    exit 1
+  fi
+  echo "mpiexec: $(command -v mpiexec)"
+fi
 gfortran --version | head -1
 cmake --version | head -1

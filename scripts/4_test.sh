@@ -22,15 +22,17 @@
 #   - a one-line checkpoint is written to $BLD/ctest_checkpoint.txt before and
 #     after each pass, and full logs to $BLD/ctest_pass_<pass>.log
 #
-# Not run: the QM/MM driver tests (label qmmm), which need POSIX FIFOs.
 # Tests listed in tests/known_deviations.txt may fail verification without
 # failing this script (see docs/TEST_RESULTS.md for why).
-#   TEST_JOBS=6   parallel runs in pass B
+#   TEST_JOBS=6   parallel runs in pass B (default 6; 2 for the MPI variant,
+#                 where every run already uses several MPI processes)
+#   SIESTA_VARIANT=mpi   test the MPI build (runs go through mpiexec)
 set -uo pipefail
 source "$(dirname "$0")/env.sh"
 cd "$BLD"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
-T=${TEST_TIMEOUT:-180}; RT=${RUN_TIMEOUT:-2400}; TJ=${TEST_JOBS:-6}
+if [ "$SIESTA_VARIANT" = mpi ]; then DEFJ=2; else DEFJ=6; fi
+T=${TEST_TIMEOUT:-180}; RT=${RUN_TIMEOUT:-2400}; TJ=${TEST_JOBS:-$DEFJ}
 # (a regex must not start with "-": ctest would take it for an option)
 SETUP='[-](mkdir|fdf-setup|files-setup)$'
 LATE='(\[verify\]|_verify|[-]files-cleanup)$'
@@ -46,7 +48,7 @@ find "$BLD/Tests" "$BLD/Util" -type d -name '*_omp1' -prune -exec rm -rf {} + 2>
 pass() {  # pass <id> <description> <ctest args...>
   local id=$1 what=$2 rc; shift 2
   ck "pass $id ($what) started"
-  timeout "$RT" ctest --timeout "$T" -LE qmmm -FA '.*' "$@" > "$BLD/ctest_pass_$id.log" 2>&1
+  timeout "$RT" ctest --timeout "$T" -FA '.*' "$@" > "$BLD/ctest_pass_$id.log" 2>&1
   rc=$?
   LOGS="$LOGS $BLD/ctest_pass_$id.log"
   [ $rc -eq 124 ] && ck "pass $id KILLED by RUN_TIMEOUT=${RT}s"
@@ -80,8 +82,16 @@ pass C "serial verify" -j 1     -R "$LATE"
 
 status | awk '$1=="bad"{print $2}' | sort -u > ctest_failed.txt
 grep -vE '^\s*(#|$)' "$REPO/tests/known_deviations.txt" 2>/dev/null | tr -d '\r' | sort -u > ctest_known.txt
-comm -23 ctest_failed.txt ctest_known.txt > ctest_unexpected.txt
-comm -12 ctest_failed.txt ctest_known.txt > ctest_expected.txt
+# The list holds the names of the OpenMP variant ("..._omp1[verify]"); in the
+# MPI variant the same test is called "..._mpi<N>_omp1[verify]".
+: > ctest_unexpected.txt; : > ctest_expected.txt
+while read -r t; do
+  if grep -qxF "$(echo "$t" | sed -E 's/_mpi[0-9]+(_omp[0-9]+)/\1/')" ctest_known.txt; then
+    echo "$t" >> ctest_expected.txt
+  else
+    echo "$t" >> ctest_unexpected.txt
+  fi
+done < ctest_failed.txt
 {
   echo "SIESTA test suite summary ($(date +%Y-%m-%d))"
   echo "  steps executed        : $(status | wc -l)"

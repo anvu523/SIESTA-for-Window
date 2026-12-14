@@ -1,0 +1,116 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -93,8 +93,9 @@
+   if(APPLE)
+     set(CMAKE_MACOSX_RPATH ON)
+     set(CMAKE_INSTALL_RPATH "@loader_path/../${CMAKE_INSTALL_LIBDIR};${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}")
+-  else()
++  elseif(NOT WIN32)
+     # Linux-specific settings
++    # (SIESTA for Windows: --enable-new-dtags only exists in ELF linkers, skip on Windows)
+     set(CMAKE_INSTALL_RPATH "\$ORIGIN/../${CMAKE_INSTALL_LIBDIR};${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}")
+     # Use RUNPATH instead of RPATH
+     set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--enable-new-dtags")
+@@ -103,6 +104,23 @@
+ 
+ endif()
+ 
++# SIESTA for Windows:
++#  - sockets.c uses Winsock, so every target needs ws2_32.
++#  - The default Windows stack is 1 MB (8 MB on Linux). SIESTA keeps large
++#    automatic arrays on the stack (e.g. basis generation in atom.F) and
++#    overflows it. Reserve 256 MB for the main thread (address space only).
++#  - gfortran does not predefine _WIN32 when preprocessing Fortran, so define
++#    SIESTA__WINDOWS for Windows-only code paths.
++#  - The C sources of bundled libraries (ELPA inside ELSI) use a few POSIX
++#    functions that Windows lacks; Src/win32_posix_compat.h supplies them.
++if(WIN32)
++  add_compile_definitions(SIESTA__WINDOWS)
++  add_compile_options(
++    "$<$<COMPILE_LANGUAGE:C>:SHELL:-include \"${CMAKE_CURRENT_SOURCE_DIR}/Src/win32_posix_compat.h\">")
++  link_libraries(ws2_32)
++  string(APPEND CMAKE_EXE_LINKER_FLAGS " -Wl,--stack,268435456")
++endif()
++
+ if(SIESTA_HAS_IPO)
+   option(SIESTA_WITH_IPO "Siesta: enable IPO/LTO optimization for Siesta targets" FALSE)
+   if( SIESTA_WITH_IPO )
+@@ -396,7 +414,11 @@
+     if (SIESTA_WITH_MPI_INTERFACES STREQUAL "f08")
+       message(WARNING "Falling back to legacy MPI interfaces")
+     endif()
+-    set(SIESTA_WITH_MPI_INTERFACES "legacy" CACHE STRING  "Use legacy MPI interfaces" FORCE)
++    # SIESTA for Windows: honour an explicit "none" (MS-MPI has no mpi_f08
++    # module, and a few calls do not match the legacy interfaces).
++    if (NOT SIESTA_WITH_MPI_INTERFACES STREQUAL "none")
++      set(SIESTA_WITH_MPI_INTERFACES "legacy" CACHE STRING  "Use legacy MPI interfaces" FORCE)
++    endif()
+   endif()
+ 
+   # This message might alert the user if a compiler
+--- a/Src/CMakeLists.txt
++++ b/Src/CMakeLists.txt
+@@ -454,6 +454,9 @@
+   rhoofdsp.F90
+   runinfo_m.F90
+   rusage.f90
++  $<$<PLATFORM_ID:Windows>:win32_getrusage.c>
++  $<$<PLATFORM_ID:Windows>:win32_fifo.c>
++  $<$<PLATFORM_ID:Windows>:win32_fifo_m.F90>
+   sankey_change_basis.F90
+   save_density_matrix.F90
+   savepsi.F
+--- a/Util/QMMM-driver/Src/CMakeLists.txt
++++ b/Util/QMMM-driver/Src/CMakeLists.txt
+@@ -164,6 +164,9 @@
+   ${top_srcdir}/remove_intramol_pressure.f90
+   ${top_srcdir}/reord.f
+   ${top_srcdir}/rusage.f90
++  $<$<PLATFORM_ID:Windows>:${top_srcdir}/win32_getrusage.c>
++  $<$<PLATFORM_ID:Windows>:${top_srcdir}/win32_fifo.c>
++  $<$<PLATFORM_ID:Windows>:${top_srcdir}/win32_fifo_m.F90>
+   ${top_srcdir}/siesta_cml.f90
+   ${top_srcdir}/siesta_cmlsubs.F90
+   ${top_srcdir}/siesta_geom.F90
+--- a/Util/libsiestaqmmm/CMakeLists.txt
++++ b/Util/libsiestaqmmm/CMakeLists.txt
+@@ -11,6 +11,8 @@
+   ${qmmmtop_srcdir}/fsockets.f90
+   ${qmmmtop_srcdir}/precision.F
+   ${qmmmtop_srcdir}/sockets.c
++  $<$<PLATFORM_ID:Windows>:${qmmmtop_srcdir}/win32_fifo.c>
++  $<$<PLATFORM_ID:Windows>:${qmmmtop_srcdir}/win32_fifo_m.F90>
+ )
+ 
+ add_library(${PROJECT_NAME}-libsiestaqmmm "${libsqmmm_sources}")
+--- a/Util/SiestaSubroutine/SimpleTest/Src/CMakeLists.txt
++++ b/Util/SiestaSubroutine/SimpleTest/Src/CMakeLists.txt
+@@ -17,6 +17,8 @@
+     ${top_srcdir}/fsockets.f90
+     ${top_srcdir}/sockets.c
+     ${top_srcdir}/posix_calls.f90
++    $<$<PLATFORM_ID:Windows>:${top_srcdir}/win32_fifo.c>
++    $<$<PLATFORM_ID:Windows>:${top_srcdir}/win32_fifo_m.F90>
+ )
+ set_target_properties(${PROJECT_NAME}.sockets-dispatch
+   PROPERTIES
+@@ -33,6 +35,8 @@
+     ${top_srcdir}/fsiesta_pipes.F90
+     ${top_srcdir}/pxf.F90
+     ${top_srcdir}/posix_calls.f90
++    $<$<PLATFORM_ID:Windows>:${top_srcdir}/win32_fifo.c>
++    $<$<PLATFORM_ID:Windows>:${top_srcdir}/win32_fifo_m.F90>
+ )
+ set_target_properties(${PROJECT_NAME}.pipes-dispatch
+   PROPERTIES
+--- a/Util/SiestaSubroutine/FmixMD/Src/CMakeLists.txt
++++ b/Util/SiestaSubroutine/FmixMD/Src/CMakeLists.txt
+@@ -11,6 +11,8 @@
+     ${top_srcdir}/fsiesta_pipes.F90
+     ${top_srcdir}/posix_calls.f90
+     ${top_srcdir}/pxf.F90
++    $<$<PLATFORM_ID:Windows>:${top_srcdir}/win32_fifo.c>
++    $<$<PLATFORM_ID:Windows>:${top_srcdir}/win32_fifo_m.F90>
+ )
+ 
+ if( SIESTA_INSTALL )

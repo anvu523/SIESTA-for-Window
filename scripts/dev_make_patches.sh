@@ -4,10 +4,12 @@
 set -euo pipefail
 A=$(cd "$1" && pwd); B=$(cd "$2" && pwd); OUT=$3
 mkdir -p "$OUT"; rm -f "$OUT"/*.patch
+COVERED=$(mktemp)
 gen() {  # gen <patch name> <files...>
   local name=$1; shift
   : > "$OUT/$name"
   for f in "$@"; do
+    echo "$f" >> "$COVERED"
     if [ -f "$A/$f" ]; then
       diff -u --label "a/$f" --label "b/$f" "$A/$f" "$B/$f" >> "$OUT/$name" || true
     else
@@ -16,9 +18,33 @@ gen() {  # gen <patch name> <files...>
   done
   echo "$name: $(grep -c '^[+-][^+-]' "$OUT/$name") changed lines"
 }
-gen 0001-cmake-windows-linker-stack-winsock.patch CMakeLists.txt Src/CMakeLists.txt Util/QMMM-driver/Src/CMakeLists.txt
+# All CMake changes: linker flags, stack size, Winsock, SIESTA__WINDOWS,
+# the extra Windows sources, the force-included compatibility header and
+# SIESTA_WITH_MPI_INTERFACES=none
+gen 0001-cmake-windows-build.patch CMakeLists.txt Src/CMakeLists.txt \
+    Util/QMMM-driver/Src/CMakeLists.txt Util/libsiestaqmmm/CMakeLists.txt \
+    Util/SiestaSubroutine/SimpleTest/Src/CMakeLists.txt \
+    Util/SiestaSubroutine/FmixMD/Src/CMakeLists.txt
 gen 0002-sockets-winsock.patch Src/sockets.c
 gen 0003-win32-getrusage.patch Src/win32_getrusage.c
 gen 0004-kpoint-optional-procedure-pointer.patch Src/kpoint_t.F90
 gen 0005-flook-lua-generic-platform.patch External/Lua-Engine/CMakeLists.txt
-gen 0006-qmmm-pipes-fail-fast.patch Src/qmmm/qmmm_interface.F90 Util/QMMM-driver/Src/qmmm_fsiesta.F90
+# POSIX FIFOs emulated with Windows named pipes, and SIESTA started with
+# CreateProcess instead of a Unix shell line: the QM/MM driver, the
+# siesta-as-subroutine interfaces (pipes and sockets) and libsiestaqmmm
+gen 0006-fifo-emulation-pipes-and-qmmm.patch Src/win32_fifo.c Src/win32_fifo_m.F90 \
+    Src/iopipes.F90 Src/fsiesta_pipes.F90 Src/fsiesta_sockets.F90 Src/qmmm/qmmm_interface.F90 \
+    Util/QMMM-driver/Src/qmmm_fsiesta.F90 Util/QMMM-driver/Src/siesta_qmmm.F90 \
+    Util/libsiestaqmmm/siestaqmmm_m.F90
+# lfind()/sysconf() differences, needed by the ELPA sources inside ELSI
+gen 0007-posix-compat-header.patch Src/win32_posix_compat.h
+
+# Every file that differs between the two trees must be in one of the patches
+missing=$({ diff -rq --exclude='_build*' --exclude='*.orig' --exclude='*.rej' "$A" "$B" || true; } |
+  sed -E -e "s#^Files $A/(.*) and .* differ\$#\1#" -e "s#^Only in $B/?(.*): (.*)\$#\1/\2#" -e 's#^/##' |
+  sort | comm -23 - <(sort -u "$COVERED"))
+rm -f "$COVERED"
+if [ -n "$missing" ]; then
+  echo "ERROR: changed files that are in no patch:" >&2; echo "$missing" >&2; exit 1
+fi
+echo "all changed files are covered"

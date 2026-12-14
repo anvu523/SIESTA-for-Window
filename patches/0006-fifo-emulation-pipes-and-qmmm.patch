@@ -1,0 +1,830 @@
+--- /dev/null
++++ b/Src/win32_fifo.c
+@@ -0,0 +1,210 @@
++/*
++ * win32_fifo.c -- emulation of POSIX FIFOs (mkfifo) for the SIESTA QM/MM
++ * pipe interface on Windows.
++ *
++ * A POSIX FIFO is a file-system name that two processes open like a normal
++ * file. Windows has no such thing, but it has named pipes
++ * (\\.\pipe\<name>), which a program can also open like a normal file as
++ * long as some process is "serving" them.
++ *
++ * win32_mkfifo(path) therefore creates a named pipe with two instances and
++ * starts a small relay thread inside the calling process. Each of the two
++ * programs that want to talk through the FIFO (the creator itself and its
++ * peer) opens the pipe name as an ordinary client, with a plain Fortran
++ * OPEN statement; the relay thread copies every byte that arrives on one
++ * instance to the other one. Formatted Fortran READ/WRITE statements then
++ * work unchanged on both sides.
++ *
++ * All routines take NUL-terminated strings and are meant to be called from
++ * Fortran through BIND(C) interfaces.
++ */
++#include <windows.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#define FIFO_BUFSIZE 65536
++
++typedef struct {
++  HANDLE h[2];
++  char   buf[2][FIFO_BUFSIZE];
++} fifo_t;
++
++/* Map a file path to a pipe name. The two programs may refer to the same
++ * FIFO through different relative paths, so the name is derived from the
++ * absolute, lower-cased path (FNV-1a hash) plus the base name. */
++void win32_fifo_name(const char *path, char *name, int n)
++{
++  char full[1024];
++  const char *base;
++  unsigned long long hash = 1469598103934665603ULL;
++  DWORD len = GetFullPathNameA(path, (DWORD) sizeof full, full, NULL);
++  char *c;
++
++  if (len == 0 || len >= sizeof full) {
++    strncpy(full, path, sizeof full - 1);
++    full[sizeof full - 1] = '\0';
++  }
++  base = full;
++  for (c = full; *c; ++c) {
++    if (*c == '/') *c = '\\';
++    if (*c >= 'A' && *c <= 'Z') *c = (char) (*c - 'A' + 'a');
++    if (*c == '\\') base = c + 1;
++    hash = (hash ^ (unsigned char) *c) * 1099511628211ULL;
++  }
++  snprintf(name, (size_t) n, "\\\\.\\pipe\\siesta-fifo-%016llx-%.80s", hash, base);
++}
++
++static DWORD WINAPI fifo_relay(LPVOID arg)
++{
++  fifo_t *f = (fifo_t *) arg;
++  OVERLAPPED ov[2], wov;
++  HANDLE ev[2];
++  DWORD n, err;
++  int i, ok = 1;
++
++  memset(&wov, 0, sizeof wov);
++  wov.hEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
++  for (i = 0; i < 2; ++i) {
++    memset(&ov[i], 0, sizeof ov[i]);
++    ev[i] = ov[i].hEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
++    /* Wait (asynchronously) for a client on this instance. */
++    if (!ConnectNamedPipe(f->h[i], &ov[i])) {
++      err = GetLastError();
++      if (err == ERROR_PIPE_CONNECTED) SetEvent(ev[i]);
++      else if (err != ERROR_IO_PENDING) ok = 0;
++    }
++  }
++  /* Nothing is relayed before both ends are open: until then whatever the
++   * first one writes stays in the pipe buffer, as with a real FIFO. */
++  if (ok) WaitForMultipleObjects(2, ev, TRUE, INFINITE);
++
++  for (i = 0; ok && i < 2; ++i) {
++    ResetEvent(ev[i]);
++    if (!ReadFile(f->h[i], f->buf[i], FIFO_BUFSIZE, NULL, &ov[i]) &&
++        GetLastError() != ERROR_IO_PENDING) ok = 0;
++  }
++  while (ok) {
++    DWORD w = WaitForMultipleObjects(2, ev, FALSE, INFINITE);
++    if (w != WAIT_OBJECT_0 && w != WAIT_OBJECT_0 + 1) break;
++    i = (int) (w - WAIT_OBJECT_0);
++    /* A failed read means that this end has been closed. */
++    if (!GetOverlappedResult(f->h[i], &ov[i], &n, FALSE) || n == 0) break;
++    ResetEvent(wov.hEvent);
++    if (!WriteFile(f->h[1 - i], f->buf[i], n, NULL, &wov) &&
++        GetLastError() != ERROR_IO_PENDING) break;
++    if (!GetOverlappedResult(f->h[1 - i], &wov, &n, TRUE)) break;
++    ResetEvent(ev[i]);
++    if (!ReadFile(f->h[i], f->buf[i], FIFO_BUFSIZE, NULL, &ov[i]) &&
++        GetLastError() != ERROR_IO_PENDING) break;
++  }
++  /* Closing (without DisconnectNamedPipe) lets the other end still read
++   * what has already been relayed; after that it sees end-of-file. */
++  for (i = 0; i < 2; ++i) {
++    CancelIo(f->h[i]);
++    CloseHandle(f->h[i]);
++    CloseHandle(ev[i]);
++  }
++  CloseHandle(wov.hEvent);
++  free(f);
++  return 0;
++}
++
++/* Create the FIFO "path". Returns 0 on success, a Windows error code otherwise. */
++int win32_mkfifo(const char *path)
++{
++  char name[256];
++  fifo_t *f = (fifo_t *) calloc(1, sizeof *f);
++  HANDLE th;
++  int i;
++
++  if (!f) return (int) ERROR_OUTOFMEMORY;
++  win32_fifo_name(path, name, (int) sizeof name);
++  for (i = 0; i < 2; ++i) {
++    f->h[i] = CreateNamedPipeA(name,
++        PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED |
++          (i == 0 ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0),
++        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
++        2, FIFO_BUFSIZE, FIFO_BUFSIZE, 0, NULL);
++    if (f->h[i] == INVALID_HANDLE_VALUE) {
++      int err = (int) GetLastError();
++      if (i == 1) CloseHandle(f->h[0]);
++      free(f);
++      return err ? err : -1;
++    }
++  }
++  th = CreateThread(NULL, 0, fifo_relay, f, 0, NULL);
++  if (!th) return (int) GetLastError();
++  CloseHandle(th);
++  return 0;
++}
++
++/* Wait until the FIFO "path" exists and has a free end to open.
++ * timeout_ms < 0 waits for ever. Returns 0 when it is ready, 1 on timeout. */
++int win32_fifo_wait(const char *path, int timeout_ms)
++{
++  char name[256];
++  int waited = 0;
++
++  win32_fifo_name(path, name, (int) sizeof name);
++  for (;;) {
++    if (WaitNamedPipeA(name, 200)) return 0;
++    if (GetLastError() == ERROR_FILE_NOT_FOUND) Sleep(100);   /* not created yet */
++    waited += 200;
++    if (timeout_ms >= 0 && waited >= timeout_ms) return 1;
++  }
++}
++
++/* Start "cmdline" in the background, like the shell line
++ *     cd dir ; cmdline < infile > outfile &
++ * infile and outfile are relative to dir; any of dir, infile, outfile may be
++ * an empty string. Returns 0 on success, a Windows error code otherwise. */
++int win32_spawn_background(const char *dir, const char *cmdline,
++                           const char *infile, const char *outfile)
++{
++  SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
++  STARTUPINFOA si;
++  PROCESS_INFORMATION pi;
++  char path[1024], *cmd;
++  HANDLE hin = INVALID_HANDLE_VALUE, hout = INVALID_HANDLE_VALUE;
++  const char *sep = (dir && *dir) ? "\\" : "";
++  int err = 0;
++
++  if (!dir) dir = "";
++  memset(&si, 0, sizeof si);
++  si.cb = sizeof si;
++  si.dwFlags = STARTF_USESTDHANDLES;
++  si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
++  si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
++  si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
++  if (infile && *infile) {
++    snprintf(path, sizeof path, "%s%s%s", dir, sep, infile);
++    hin = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
++                      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
++    if (hin == INVALID_HANDLE_VALUE) return (int) GetLastError();
++    si.hStdInput = hin;
++  }
++  if (outfile && *outfile) {
++    snprintf(path, sizeof path, "%s%s%s", dir, sep, outfile);
++    hout = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
++                       CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
++    if (hout == INVALID_HANDLE_VALUE) {
++      err = (int) GetLastError();
++      if (hin != INVALID_HANDLE_VALUE) CloseHandle(hin);
++      return err;
++    }
++    si.hStdOutput = si.hStdError = hout;
++  }
++  cmd = _strdup(cmdline);            /* CreateProcess may modify the buffer */
++  if (!CreateProcessA(NULL, cmd, NULL, NULL, TRUE, 0, NULL,
++                      *dir ? dir : NULL, &si, &pi)) {
++    err = (int) GetLastError();
++  } else {
++    CloseHandle(pi.hThread);
++    CloseHandle(pi.hProcess);
++  }
++  free(cmd);
++  if (hin != INVALID_HANDLE_VALUE) CloseHandle(hin);
++  if (hout != INVALID_HANDLE_VALUE) CloseHandle(hout);
++  return err;
++}
+--- /dev/null
++++ b/Src/win32_fifo_m.F90
+@@ -0,0 +1,114 @@
++! ---
++! SIESTA for Windows: Fortran interface to win32_fifo.c, which emulates the
++! POSIX FIFOs (mkfifo) used by the QM/MM pipe interface with Windows named
++! pipes. This file is only compiled on Windows.
++! ---
++module win32_fifo_m
++
++  use, intrinsic :: iso_c_binding, only: c_char, c_int, c_null_char
++
++  implicit none
++  private
++
++  public :: fifo_create, fifo_wait, fifo_path, spawn_background, win_path
++
++  interface
++    function win32_mkfifo( path ) bind(C, name='win32_mkfifo') result(ierr)
++      import :: c_char, c_int
++      character(kind=c_char), intent(in) :: path(*)
++      integer(c_int) :: ierr
++    end function win32_mkfifo
++    function win32_fifo_wait( path, timeout_ms ) bind(C, name='win32_fifo_wait') &
++        result(ierr)
++      import :: c_char, c_int
++      character(kind=c_char), intent(in) :: path(*)
++      integer(c_int), value :: timeout_ms
++      integer(c_int) :: ierr
++    end function win32_fifo_wait
++    subroutine win32_fifo_name( path, name, n ) bind(C, name='win32_fifo_name')
++      import :: c_char, c_int
++      character(kind=c_char), intent(in)  :: path(*)
++      character(kind=c_char), intent(out) :: name(*)
++      integer(c_int), value :: n
++    end subroutine win32_fifo_name
++    function win32_spawn_background( dir, cmd, infile, outfile ) &
++        bind(C, name='win32_spawn_background') result(ierr)
++      import :: c_char, c_int
++      character(kind=c_char), intent(in) :: dir(*), cmd(*), infile(*), outfile(*)
++      integer(c_int) :: ierr
++    end function win32_spawn_background
++  end interface
++
++contains
++
++  subroutine fifo_create( path )
++    !! Replaces "mkfifo path". Stops the program if the FIFO cannot be created.
++    character(len=*), intent(in) :: path
++    integer :: ierr
++
++    ierr = win32_mkfifo( trim(path)//c_null_char )
++    if ( ierr /= 0 ) then
++      write(*,'(3a,i0)') 'fifo_create: ERROR: cannot create the pipe for ', &
++                         trim(path), ' - Windows error code ', ierr
++      stop 1
++    endif
++  end subroutine fifo_create
++
++  subroutine fifo_wait( path )
++    !! Waits until another process has created the FIFO "path".
++    character(len=*), intent(in) :: path
++    integer :: ierr
++
++    ierr = win32_fifo_wait( trim(path)//c_null_char, -1_c_int )
++  end subroutine fifo_wait
++
++  function fifo_path( path ) result( name )
++    !! File name to use in the OPEN statement for the FIFO "path".
++    character(len=*), intent(in) :: path
++    character(len=255) :: name
++
++    character(kind=c_char) :: cname(256)
++    integer :: i
++
++    call win32_fifo_name( trim(path)//c_null_char, cname, 256_c_int )
++    name = ' '
++    do i = 1, 255
++      if ( cname(i) == c_null_char ) exit
++      name(i:i) = cname(i)
++    enddo
++  end function fifo_path
++
++  subroutine spawn_background( dir, cmd, infile, outfile )
++    !! Replaces the shell line "cd dir ; cmd < infile > outfile &".
++    character(len=*), intent(in) :: dir, cmd, infile, outfile
++    integer :: ierr
++
++    ierr = win32_spawn_background( trim(dir)//c_null_char, trim(cmd)//c_null_char, &
++                                   trim(infile)//c_null_char, trim(outfile)//c_null_char )
++    if ( ierr /= 0 ) then
++      write(*,'(3a,i0)') 'spawn_background: ERROR: cannot start ', trim(cmd), &
++                         ' - Windows error code ', ierr
++      stop 1
++    endif
++  end subroutine spawn_background
++
++  function win_path( path ) result( w )
++    !! "path" with backslashes and without a trailing separator, as cmd.exe
++    !! commands want it. An empty or "./" path becomes ".".
++    character(len=*), intent(in) :: path
++    character(len=len(path)+1) :: w
++    integer :: i, n
++
++    w = path
++    n = len_trim(w)
++    do i = 1, n
++      if ( w(i:i) == '/' ) w(i:i) = '\'
++    enddo
++    do while ( n > 1 .and. w(max(n,1):max(n,1)) == '\' )
++      w(n:n) = ' '
++      n = n - 1
++    enddo
++    if ( n == 0 ) w = '.'
++  end function win_path
++
++end module win32_fifo_m
+--- a/Src/iopipes.F90
++++ b/Src/iopipes.F90
+@@ -21,6 +21,9 @@
+ use parallel, only: IOnode
+ use fdf
+ use sys, only: die, bye
++#ifdef SIESTA__WINDOWS
++use win32_fifo_m, only: fifo_wait, fifo_path
++#endif
+ #ifdef MPI
+       use mpi_siesta
+ #endif
+@@ -69,8 +72,15 @@
+     call io_assign( iuc )
+ 
+     ! Open pipe
++#ifdef SIESTA__WINDOWS
++    ! SIESTA for Windows: the FIFO is emulated with a named pipe
++    call fifo_wait( fname )
++    open( unit=iuc, file=fifo_path(fname), form='formatted', status='old', &
++          position='asis' )
++#else
+     open( unit=iuc, file=fname, form='formatted', status='old', &
+           position='asis' )
++#endif
+ 
+     firstTime = .false.
+   end if ! (firstTime .and. IOnode)
+@@ -160,8 +170,14 @@
+     call io_assign( iuf )
+ 
+     ! Open pipe
++#ifdef SIESTA__WINDOWS
++    call fifo_wait( fname )
++    open( unit=iuf, file=fifo_path(fname), form='formatted', status='old', &
++          position='asis' )
++#else
+     open( unit=iuf, file=fname, form='formatted', status='old', &
+           position='asis' )
++#endif
+ 
+     firstTime = .false.
+   end if ! (firstTime .and. IOnode)
+--- a/Src/fsiesta_pipes.F90
++++ b/Src/fsiesta_pipes.F90
+@@ -102,6 +102,10 @@
+ 
+ subroutine siesta_launch( label, nnodes, comm, launcher, localhost )
+   use posix_calls, only: system
++#ifdef SIESTA__WINDOWS
++  ! SIESTA for Windows: FIFOs are emulated with named pipes (win32_fifo.c)
++  use win32_fifo_m, only: fifo_create, spawn_background
++#endif
+   implicit none
+   character(len=*),         intent(in) :: label
+   integer,         optional,intent(in) :: nnodes
+@@ -123,8 +127,13 @@
+ ! Create pipes
+   cpipe = trim(label)//'.coords'
+   fpipe = trim(label)//'.forces'
++#ifdef SIESTA__WINDOWS
++  call fifo_create( cpipe )
++  call fifo_create( fpipe )
++#else
+   task = 'mkfifo '//trim(cpipe)//' '//trim(fpipe)
+   call system(task)
++#endif
+ 
+ ! Open this side of pipes
+   call open_pipes( label )
+@@ -144,6 +153,27 @@
+   else
+     write(task,*) ' ./siesta < ', trim(label)//'.fdf > ', trim(label)//'.out &'
+   endif
++#ifdef SIESTA__WINDOWS
++  ! SIESTA for Windows: "siesta < in > out &" is a Unix shell line. Unless
++  ! the caller gave its own launcher command, start the process directly;
++  ! siesta.exe is looked up in the folder of this program, the working
++  ! folder and PATH.
++  if (.not. present(launcher)) then
++    if (present(nnodes)) then
++      if (nnodes>1) then
++        write(task,'(a,i0,a)') 'mpiexec -n ', nnodes, ' siesta.exe'
++      else
++        task = 'siesta.exe'
++      endif
++    else
++      task = 'siesta.exe'
++    endif
++    print*,'siesta_launch: task = ',trim(task)
++    call spawn_background( '', trim(task), trim(label)//'.fdf', &
++                           trim(label)//'.out' )
++    return
++  endif
++#endif
+   print*,'siesta_launch: task = ',trim(task)
+   call system(task)
+ 
+@@ -283,8 +313,13 @@
+     iuf = p(ip)%iuf                  ! Find forces pipe unit
+     read(iuf,*) message              ! Receive response from pipe
+     if (message == 'quitting') then  ! Check answer
++#ifdef SIESTA__WINDOWS
++      close(iuc)                     ! Emulated FIFOs are not files:
++      close(iuf)                     ! there is nothing to delete
++#else
+       close(iuc,status="delete")     ! Close coordinates pipe
+       close(iuf,status="delete")     ! Close forces pipe
++#endif
+       if (ip < np) then              ! Move last process to this slot
+         p(ip)%label = p(np)%label
+         p(ip)%iuc   = p(np)%iuc
+@@ -300,6 +335,9 @@
+ !---------------------------------------------------
+ 
+ subroutine open_pipes( label )
++#ifdef SIESTA__WINDOWS
++  use win32_fifo_m, only: fifo_path
++#endif
+   implicit none
+   character(len=*), intent(in) :: label
+ 
+@@ -317,10 +355,17 @@
+ ! Open pipes
+   cpipe = trim(label)//'.coords'
+   fpipe = trim(label)//'.forces'
++#ifdef SIESTA__WINDOWS
++  open( unit=iuc, file=fifo_path(cpipe), form="formatted", &
++        status="old", position="asis")
++  open( unit=iuf, file=fifo_path(fpipe), form="formatted", &
++        status="old", position="asis")
++#else
+   open( unit=iuc, file=cpipe, form="formatted", &
+         status="old", position="asis")
+   open( unit=iuf, file=fpipe, form="formatted", &
+         status="old", position="asis")
++#endif
+ 
+ ! Store data of process
+   np = np + 1
+--- a/Src/fsiesta_sockets.F90
++++ b/Src/fsiesta_sockets.F90
+@@ -113,6 +113,9 @@
+ 
+ subroutine siesta_launch( label, nnodes, comm, launcher, localhost )
+   use posix_calls, only: system
++#ifdef SIESTA__WINDOWS
++  use win32_fifo_m, only: spawn_background
++#endif
+   implicit none
+   character(len=*),          intent(in) :: label
+   integer,         optional, intent(in) :: nnodes
+@@ -139,8 +142,27 @@
+   else
+     write(task,*) './siesta < ', trim(label)//'.fdf > ', trim(label)//'.out &'
+   endif
++#ifdef SIESTA__WINDOWS
++  ! SIESTA for Windows: "siesta < in > out &" is a Unix shell line. Unless
++  ! the caller gave its own launcher command, start the process directly;
++  ! siesta.exe is looked up in the folder of this program, the working
++  ! folder and PATH.
++  if (.not. present(launcher)) then
++    task = 'siesta.exe'
++    if (present(nnodes)) then
++      if (nnodes>1) write(task,'(a,i0,a)') 'mpiexec -n ', nnodes, ' siesta.exe'
++    endif
++    print*,'siesta_launch: task = ',trim(task)
++    call spawn_background( '', trim(task), trim(label)//'.fdf', &
++                           trim(label)//'.out' )
++  else
++    print*,'siesta_launch: task = ',trim(task)
++    call system(task)
++  endif
++#else
+   print*,'siesta_launch: task = ',trim(task)
+   call system(task)
++#endif
+ 
+ ! Create and open new socket for communication with siesta process
+   call open_new_socket(label,localhost)
+--- a/Src/qmmm/qmmm_interface.F90
++++ b/Src/qmmm/qmmm_interface.F90
+@@ -69,6 +69,9 @@
+     !! Sets up all the data needed for QM-MM communicators.
+     use parallel  , only : IONode
+     use f90sockets, only : open_socket
++#ifdef SIESTA__WINDOWS
++    use win32_fifo_m, only : fifo_wait, fifo_path
++#endif
+ 
+     implicit none
+     logical :: pipe_exists
+@@ -79,6 +82,26 @@
+     select case ( QMMM_comm%ctyp )
+     case (1)
+       if ( IONode ) then
++#ifdef SIESTA__WINDOWS
++        ! SIESTA for Windows: the FIFOs are emulated with named pipes (see
++        ! win32_fifo.c). We wait for the driver to create each of them and
++        ! open it through its pipe name. (INQUIRE cannot be used to wait: it
++        ! would use up one end of the pipe.)
++        call fifo_wait( QMMM_comm%qmfile )
++        call io_assign( QMMM_comm%qm_uid )
++        open( unit = QMMM_comm%qm_uid, file = fifo_path( QMMM_comm%qmfile ), &
++              form = 'formatted', status = 'old', position = 'asis' )
++
++        call fifo_wait( QMMM_comm%pcfile )
++        call io_assign( QMMM_comm%pc_uid )
++        open( unit = QMMM_comm%pc_uid, file = fifo_path( QMMM_comm%pcfile ), &
++              form = 'formatted', status = 'old', position = 'asis' )
++
++        call fifo_wait( QMMM_comm%frfile )
++        call io_assign( QMMM_comm%fr_uid )
++        open( unit = QMMM_comm%fr_uid, file = fifo_path( QMMM_comm%frfile ), &
++              form = 'formatted', status = 'old', position = 'asis' )
++#else
+         ! We wait for the driver to create the pipes.
+         pipe_exists = .false.
+         do while (.not. pipe_exists)
+@@ -109,6 +132,7 @@
+         call io_assign( QMMM_comm%fr_uid )
+         open( unit = QMMM_comm%fr_uid, file = QMMM_comm%frfile, &
+               form = 'formatted', status = 'old', position = 'asis' )
++#endif
+       endif
+ 
+     case (2)
+--- a/Util/QMMM-driver/Src/qmmm_fsiesta.F90
++++ b/Util/QMMM-driver/Src/qmmm_fsiesta.F90
+@@ -58,6 +58,10 @@
+ ! J.M.Soler and A.Garcia. Nov.2003
+ 
+    use fdf
++#ifdef SIESTA__WINDOWS
++   ! SIESTA for Windows: FIFOs are emulated with named pipes (win32_fifo.c)
++   use win32_fifo_m, only : fifo_create, fifo_path, spawn_background
++#endif
+ 
+   implicit none
+ 
+@@ -107,6 +111,14 @@
+       cpipe = trim(resonance(resonance_id)%path)//trim(label)//'.coords'
+       fpipe = trim(resonance(resonance_id)%path)//trim(label)//'.forces'
+ 
++#ifdef SIESTA__WINDOWS
++      ! SIESTA for Windows: no mkfifo. Nothing is left on disk either, so
++      ! there is nothing to remove first.
++      qpipe = trim(resonance(resonance_id)%path)//trim(label)//'.pc'
++      call fifo_create( cpipe )
++      call fifo_create( fpipe )
++      call fifo_create( qpipe )
++#else
+       call system( 'rm -f '//cpipe )
+       call system( 'rm -f '//fpipe )
+       task = 'mkfifo '//trim(cpipe)//' '//trim(fpipe)
+@@ -114,6 +126,7 @@
+       task  = trim(task)//' '//qpipe
+ 
+       call system( task )
++#endif
+ 
+       ! Open this side of pipes
+       call open_pipes( trim(resonance(resonance_id)%path)//label )
+@@ -157,8 +170,15 @@
+         write(*,*) "SIESTA environment variable set to "//trim(siesta_bin)
+         siesta_bin_rel = siesta_bin
+       endif
++#ifdef SIESTA__WINDOWS
++      ! SIESTA for Windows: there are no symbolic links to put a "./siesta"
++      ! in every folder. Without the SIESTA variable, siesta.exe is looked
++      ! up in the folder of this program and in PATH.
++      if ( (envstat > 0) .or. (envstat < -1) ) siesta_bin = "siesta.exe"
++#endif
+ 
+       do resonance_id = 1, num_resonances
++#ifndef SIESTA__WINDOWS
+         if ( resonance_id > 1 ) then
+           inquire( file = trim(resonance(resonance_id)%path)//'siesta', &
+                    exist = lex )
+@@ -168,6 +188,7 @@
+           call system( 'ln -s '//trim(siesta_bin_rel)//' '//&
+                        trim(resonance(resonance_id)%path) )
+         endif
++#endif
+ 
+         ! Start siesta process
+         if ( siesta_nodes > 1 ) then
+@@ -192,7 +213,19 @@
+                            trim(label)//'.out &'
+         endif
+ 
++#ifdef SIESTA__WINDOWS
++        ! SIESTA for Windows: "cd dir ; siesta < in > out &" is a Unix shell
++        ! line. Start the process directly instead.
++        if ( siesta_nodes > 1 ) then
++          task = trim(adjustl(override_command))//' "'//trim(siesta_bin)//'"'
++        else
++          task = '"'//trim(siesta_bin)//'"'
++        endif
++        call spawn_background( trim(resonance(resonance_id)%path), trim(task), &
++                               trim(label)//'.fdf', trim(label)//'.out' )
++#else
+         call system( task )
++#endif
+         write( * , fmt = '(A,I4,A)' ) &
+           'SIESTA has been launched on ', siesta_nodes, ' procs'
+         call pxfflush( 6 )
+@@ -200,8 +233,15 @@
+ 
+     else
+       do resonance_id = 1, num_resonances
++#ifdef SIESTA__WINDOWS
++        open( newunit = envstat, status = 'replace', action = 'write', &
++              file = trim(resonance(resonance_id)%path)//'start_siesta' )
++        write( envstat, '(a)' ) '0'
++        close( envstat )
++#else
+         call system( 'echo 0 > '//trim(resonance(resonance_id)%path)//&
+                      'start_siesta' )
++#endif
+       enddo
+     endif
+ 
+@@ -417,9 +457,17 @@
+     endif
+ 
+     ! We just close the pipes.
++#ifdef SIESTA__WINDOWS
++    ! SIESTA for Windows: the emulated FIFOs are not files; they disappear
++    ! when both ends are closed.
++    close( p(ip)%iuc )
++    close( p(ip)%iuf )
++    close( p(ip)%iuq )
++#else
+     close( p(ip)%iuc, status = "delete" )
+     close( p(ip)%iuf, status = "delete" )
+     close( p(ip)%iuq, status = "delete" )
++#endif
+ 
+     ! Move last process to this slot and remove process.
+     if ( ip < np ) then
+@@ -450,6 +498,12 @@
+     cpipe = trim(label)//'.coords'
+     fpipe = trim(label)//'.forces'
+     qpipe = trim(label)//'.pc'
++#ifdef SIESTA__WINDOWS
++    ! SIESTA for Windows: open the named pipes that stand for the FIFOs
++    cpipe = fifo_path( cpipe )
++    fpipe = fifo_path( fpipe )
++    qpipe = fifo_path( qpipe )
++#endif
+     open( unit=iuc, file=cpipe, form="formatted", &
+           status="old", position="asis")
+     open( unit=iuf, file=fpipe, form="formatted", &
+--- a/Util/QMMM-driver/Src/siesta_qmmm.F90
++++ b/Util/QMMM-driver/Src/siesta_qmmm.F90
+@@ -22,6 +22,9 @@
+ 
+   !! Modules that come from SIESTA.
+   use alloc               , only : re_alloc, de_alloc
++#ifdef SIESTA__WINDOWS
++  use win32_fifo_m        , only : win_path
++#endif
+   use atomlist            , only : amass, iza
+   use fdf                 , only : fdf_shutdown, fdf_get, fdf_deprecated
+   use files               , only : slabel
+@@ -277,8 +280,16 @@
+           resonance(i)%path=trim(string_path)
+ 
+           ! IS THIS A GOOD IDEA??
++#ifdef SIESTA__WINDOWS
++          ! SIESTA for Windows: cmd.exe commands instead of mkdir -p / cp
++          call system( 'if not exist "'//trim(win_path(resonance(i)%path))// &
++                       '" mkdir "'//trim(win_path(resonance(i)%path))//'"' )
++          call system( 'copy /y *.psf "'//trim(win_path(resonance(i)%path))// &
++                       '" >nul' )
++#else
+           call system( 'mkdir -p '//trim(resonance(i)%path) )
+           call system( 'cp *.psf '//trim(resonance(i)%path) )
++#endif
+         enddo
+       endif
+ 
+@@ -501,11 +512,24 @@
+     ! Launch siesta process
+ 
+     if ( num_resonances > 1 )  then
++#ifdef SIESTA__WINDOWS
++      ! SIESTA for Windows: write the file directly instead of rm / echo >>
++      block
++        integer :: iu_dirs
++        open( newunit = iu_dirs, file = 'directories', status = 'replace', &
++              action = 'write' )
++        do i = 1, num_resonances
++          write( iu_dirs, '(a)' ) trim(resonance(i)%path)
++        enddo
++        close( iu_dirs )
++      end block
++#else
+       call system('rm -f directories')
+ 
+       do i = 1, num_resonances
+         call system( 'echo '//trim(resonance(i)%path)//' >> directories' )
+       enddo
++#endif
+     endif
+ 
+     ! Write the 'siesta_qmmmslabel.siesta.fdf' file to be read by siesta
+--- a/Util/libsiestaqmmm/siestaqmmm_m.F90
++++ b/Util/libsiestaqmmm/siestaqmmm_m.F90
+@@ -64,12 +64,30 @@
+   subroutine open_communicators( )
+     !! Opens pipes and/or sockets used.
+     use f90sockets, only : create_socket
++#ifdef SIESTA__WINDOWS
++    ! SIESTA for Windows: FIFOs are emulated with named pipes (win32_fifo.c)
++    use win32_fifo_m, only : fifo_create, fifo_path
++#endif
+     implicit none
+ 
+     if ( using_sockets ) then
+       call create_socket( qmmm_socket%id, qmmm_socket%inet, &
+                           qmmm_socket%port, qmmm_socket%host )
+ 
++#ifdef SIESTA__WINDOWS
++    else
++      call fifo_create( qmmm_pipes%qm_name )
++      call fifo_create( qmmm_pipes%pc_name )
++      call fifo_create( qmmm_pipes%fr_name )
++
++      open( unit = qmmm_pipes%qm_uid, file = fifo_path(qmmm_pipes%qm_name), &
++            form = "formatted", status = "old", position = "asis" )
++      open( unit = qmmm_pipes%mm_uid, file = fifo_path(qmmm_pipes%pc_name), &
++            form = "formatted", status = "old", position = "asis" )
++      open( unit = qmmm_pipes%fr_uid, file = fifo_path(qmmm_pipes%fr_name), &
++            form = "formatted", status = "old", position = "asis" )
++    endif
++#else
+     else
+       call system( 'rm -f '//trim(qmmm_pipes%qm_name) )
+       call system( 'rm -f '//trim(qmmm_pipes%pc_name) )
+@@ -86,6 +104,7 @@
+       open( unit = qmmm_pipes%fr_uid, file = qmmm_pipes%fr_name, &
+             form = "formatted", status = "old", position = "asis" )
+     endif
++#endif
+ 
+     write(*,'(A)') "Communicators opened."
+   end subroutine open_communicators
+@@ -97,7 +116,9 @@
+     implicit none
+     if ( using_sockets ) then
+       call close_socket( qmmm_socket%id )
++#ifndef SIESTA__WINDOWS
+       call system( 'unlink /tmp/ipi_'//trim(qmmm_socket%host) )
++#endif
+ 
+     else
+       close( qmmm_pipes%qm_uid )
+@@ -113,6 +134,9 @@
+   subroutine init_siesta( )
+     !! Reads the inputfile and launches siesta.
+     use fdf, only : fdf_init, fdf_shutdown, fdf_get, leqi
++#ifdef SIESTA__WINDOWS
++    use win32_fifo_m, only : spawn_background
++#endif
+ 
+     implicit none
+     character(len=100) :: run_command
+@@ -178,6 +202,22 @@
+     !! However, when using sockets, we must be sure SIESTA is already running.
+     if ( .not. using_sockets ) call open_communicators( )
+ 
++#ifdef SIESTA__WINDOWS
++    ! SIESTA for Windows: "siesta < in > out &" is a Unix shell line; start
++    ! the process directly. siesta.exe is looked up in the folder of the
++    ! calling program, the working folder and PATH.
++    if ( is_serial ) then
++      call spawn_background( '', 'siesta.exe', trim(siesta_input), &
++                             'siestaqmmm.out' )
++
++    else
++      write( inp_str, * ) n_tasks
++      call spawn_background( '', trim(run_command) // ' -n ' //    &
++                             trim(adjustl(inp_str)) // ' siesta.exe', &
++                             trim(siesta_input), 'siestaqmmm.out' )
++
++    endif
++#else
+     if ( is_serial ) then
+       call system( 'siesta < ' // trim(siesta_input) // ' > siestaqmmm.out &' )
+ 
+@@ -187,6 +227,7 @@
+                    ' siesta < ' // trim(siesta_input) // ' > siestaqmmm.out &' )
+ 
+     endif
++#endif
+ 
+     if ( using_sockets ) call open_communicators( )
+ 

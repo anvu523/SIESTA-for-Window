@@ -8,12 +8,16 @@ rm -rf "$DIST"
 mkdir -p "$DIST/bin" "$DIST/licenses"
 cp "$PREFIX"/bin/*.exe "$DIST/bin/"
 cp "$SRC/COPYING" "$DIST/licenses/SIESTA-COPYING.txt"
-cp "$REPO/docs/PACKAGE_README.txt" "$DIST/README.txt"
+if [ "$SIESTA_VARIANT" = mpi ]; then
+  cp "$REPO/docs/PACKAGE_README_MPI.txt" "$DIST/README.txt"
+else
+  cp "$REPO/docs/PACKAGE_README.txt" "$DIST/README.txt"
+fi
 
 echo ">>> Collecting DLL dependencies"
 for exe in "$DIST"/bin/*.exe; do
   ldd "$exe" | awk '$3 ~ /^\/ucrt64\/bin\// {print $3}'
-done | sort -u > "$WORK/dlls.txt"
+done | sort -u > "$WORK/dlls$VSUFFIX.txt"
 while read -r dll; do
   cp -n "$dll" "$DIST/bin/"
   pkg=$(pacman -Qoq "$dll" 2>/dev/null || true)
@@ -24,8 +28,10 @@ while read -r dll; do
   else
     echo "$(basename "$dll")"
   fi
-done < "$WORK/dlls.txt" | tee "$DIST/licenses/BUNDLED_DLLS.txt"
+done < "$WORK/dlls$VSUFFIX.txt" | tee "$DIST/licenses/BUNDLED_DLLS.txt"
 
+# Microsoft MPI (msmpi.dll in C:\Windows\System32) is deliberately not bundled:
+# it only works together with the mpiexec/smpd of the installed runtime.
 echo ">>> Checking that nothing still resolves to MSYS2"
 bad=0
 for exe in "$DIST"/bin/*.exe; do

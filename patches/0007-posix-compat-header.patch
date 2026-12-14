@@ -1,0 +1,30 @@
+--- /dev/null
++++ b/Src/win32_posix_compat.h
+@@ -0,0 +1,27 @@
++/*
++ * SIESTA for Windows: small POSIX compatibility shims for the C sources of
++ * bundled third-party libraries (the ELPA copy inside ELSI). The top-level
++ * CMakeLists.txt force-includes this header in every C file on Windows.
++ */
++#ifndef SIESTA_WIN32_POSIX_COMPAT_H
++#define SIESTA_WIN32_POSIX_COMPAT_H
++#ifdef _WIN32
++
++#include <search.h>
++/* The Windows C runtime declares lfind() with an "unsigned int *" element
++ * count, POSIX with a "size_t *". lfind() only reads the count, and on
++ * (little-endian) 64-bit Windows the low half of a size_t holds the same
++ * value, so the pointer can be converted. */
++#define lfind(key, base, nmemb, size, compar) \
++  lfind((key), (base), (unsigned int *) (nmemb), (unsigned int) (size), (compar))
++
++/* sysconf(_SC_PAGESIZE) is used by the memory statistics of ELPA's timer.
++ * (They read /proc, which does not exist here, and report 0 anyway.) */
++#ifndef _SC_PAGESIZE
++#define _SC_PAGESIZE 30
++static inline long siesta_win32_sysconf(int name) { (void) name; return 4096L; }
++#define sysconf siesta_win32_sysconf
++#endif
++
++#endif /* _WIN32 */
++#endif

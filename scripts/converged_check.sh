@@ -7,7 +7,10 @@
 # number that can be compared between builds.
 #
 #   converged_check.sh <siesta command> <SIESTA Tests dir> <work dir>
-# Works in MSYS2 (Windows build) and in Linux/WSL (reference build).
+# Works in MSYS2 (Windows build) and in Linux/WSL (reference build). For the
+# MPI variant give the whole command, e.g. "mpiexec -n 2 /path/to/siesta.exe",
+# and limit how many tests run at once with PARALLEL (processes x PARALLEL
+# should not exceed the number of physical cores).
 #
 # The tests run side by side (one thread each). Guards against endless runs:
 # at most MAXSCF iterations (default 3000) and TEST_TIMEOUT seconds (default
@@ -53,8 +56,14 @@ run_one() {
   printf "%-22s %16s %6s  %-14s %s\n" "$n${v:+:H}" "${e:-n/a}" "$steps" "$st" "$spread" > "$d/result.txt"
 }
 
-i=0
-for item in $TESTS; do i=$((i+1)); run_one "$item" & done
+running=0
+for item in $TESTS; do
+  run_one "$item" &
+  running=$((running+1))
+  if [ "${PARALLEL:-0}" -gt 0 ] && [ "$running" -ge "$PARALLEL" ]; then
+    wait -n; running=$((running-1))
+  fi
+done
 wait
 for item in $TESTS; do
   g=${item%/*}; n=${item#*/}; v=""; case $n in *:H) n=${n%:H}; v=_H;; esac

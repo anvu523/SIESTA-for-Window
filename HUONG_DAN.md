@@ -5,19 +5,35 @@ Windows 10/11 64-bit**. Khi chạy không cần WSL, Cygwin hay MSYS2.
 
 ## Có gì trong bản build
 
-- `siesta.exe`, `tbtrans.exe` và các tiện ích đi kèm (`grid2cube`, `rho2xsf`, `denchar`, `gnubands`, `eigfat2plot`, `fat`, `vibra`, …).
-- Chạy nhiều lõi bằng OpenMP.
-- Thư viện: OpenBLAS, libxc, NetCDF-4, FFTW3, DFT-D3, flook (điều khiển bằng Lua), Wannier90.
-- Chạy được trên mọi CPU 64-bit sản xuất từ khoảng năm 2009.
+Từ cùng một bộ mã nguồn đã vá có thể build hai biến thể:
+
+| | Biến thể OpenMP (mặc định) | Biến thể MPI (`SIESTA_VARIANT=mpi`) |
+|---|---|---|
+| Chạy song song | nhiều luồng OpenMP | nhiều tiến trình MPI (Microsoft MPI), kèm OpenMP |
+| Bộ giải song song | LAPACK đa luồng | ScaLAPACK, ELPA (`Diag.Algorithm elpa`) và ELSI kèm ELPA, OMM, NTPoly |
+| Cần cài thêm khi chạy | không | Microsoft MPI (miễn phí, có lệnh `mpiexec`) |
+| Thư mục gói | `SIESTA-5.4.2-win64` | `SIESTA-5.4.2-win64-mpi` |
+
+Cả hai đều có `siesta.exe`, `tbtrans.exe` và các tiện ích đi kèm (`grid2cube`,
+`rho2xsf`, `denchar`, `gnubands`, `eigfat2plot`, `fat`, `vibra`, …), dùng
+OpenBLAS, libxc, NetCDF-4, FFTW3, DFT-D3, flook (điều khiển bằng Lua) và
+Wannier90, chạy được trên mọi CPU 64-bit sản xuất từ khoảng năm 2009.
+
+Các chức năng mà trên Linux cần named pipe (FIFO) cũng chạy được: trình điều
+khiển QM/MM `siesta_qmmm` với `QMMM.Driver.Type pipe`, gọi SIESTA như chương
+trình con qua pipe (`MD.TypeOfRun forces`) và thư viện `libsiestaqmmm`.
+
+Dùng máy cá nhân thì biến thể OpenMP là đủ và đơn giản nhất. Biến thể MPI có
+lợi khi hệ lớn hoặc nhiều điểm k, và là biến thể duy nhất có ELSI/ELPA.
 
 Không có:
 
-- **MPI** (kéo theo ScaLAPACK, ELPA, ELSI, PEXSI). Dùng OpenMP thay thế.
-- **Trình điều khiển QM/MM `siesta_qmmm`** và `QMMM.Driver.Type pipe`, vì chúng cần named pipe kiểu POSIX mà Windows không có. Khi gọi, chương trình báo lỗi rõ ràng chứ không treo.
+- **PEXSI** (cần SuperLU_DIST, ParMETIS và bộ công cụ C++ MPI chưa dựng ở đây) và các nhánh **GPU** của ELPA.
+- Ghi NetCDF song song trong biến thể MPI.
 
 ## Cách chạy
 
-Mở PowerShell:
+Biến thể OpenMP, trong PowerShell:
 
 ```powershell
 $env:PATH = "C:\duong\dan\SIESTA-5.4.2-win64\bin;" + $env:PATH
@@ -26,8 +42,17 @@ $env:OMP_NUM_THREADS = 6
 siesta.exe ten_bai.fdf > ten_bai.out
 ```
 
+Biến thể MPI (cài Microsoft MPI một lần: `winget install -e --id Microsoft.msmpi`):
+
+```powershell
+$env:PATH = "C:\duong\dan\SIESTA-5.4.2-win64-mpi\bin;" + $env:PATH
+cd C:\duong\dan\toi\bai
+$env:OMP_NUM_THREADS = 1
+mpiexec -n 4 siesta.exe ten_bai.fdf > ten_bai.out
+```
+
 - Thư mục bài phải có tệp `.fdf` và các tệp giả thế (`.psf` hoặc `.psml`).
-- `OMP_NUM_THREADS` nên đặt bằng số lõi thật của máy.
+- `OMP_NUM_THREADS` (bản OpenMP) hoặc số sau `-n` (bản MPI) nên bằng số lõi thật của máy. Với MPI đừng đặt nhiều hơn số lõi thật: các tiến trình đang chờ vẫn chiếm CPU nên chạy sẽ chậm đi rất nhiều.
 - Khi dòng cuối của tệp `.out` là `Job completed` thì bài đã chạy xong.
 - Lần chạy đầu tiên có thể chậm do Windows Defender quét các tệp mới.
 
@@ -37,13 +62,19 @@ siesta.exe ten_bai.fdf > ten_bai.out
 2. Tải repo này về rồi chạy:
 
    ```bash
-   bash scripts/build_all.sh
+   bash scripts/build_all.sh                      # biến thể OpenMP
+   SIESTA_VARIANT=mpi bash scripts/build_all.sh   # biến thể MPI
    ```
 
+   Biến thể MPI cần cài Microsoft MPI trước (cần quyền quản trị, làm một lần):
+   `winget install -e --id Microsoft.msmpi`.
+
 Script tự tải mã nguồn chính thức, kiểm tra SHA-256, áp bản vá, biên dịch,
-chạy bộ kiểm thử và đóng gói vào `dist/SIESTA-5.4.2-win64`. Sau mỗi giai đoạn
-script lưu một mốc, nên nếu bị ngắt giữa chừng thì chạy lại sẽ tiếp tục từ
-giai đoạn dở. Build mất khoảng 10–15 phút.
+chạy bộ kiểm thử và đóng gói vào `dist/SIESTA-5.4.2-win64` (hoặc
+`-win64-mpi`). Sau mỗi giai đoạn script lưu một mốc, nên nếu bị ngắt giữa
+chừng thì chạy lại sẽ tiếp tục từ giai đoạn dở. Hai biến thể dùng chung mã
+nguồn nhưng có thư mục build riêng. Sau khi `git pull`, chỉ cần chạy lại:
+script tự áp lại các bản vá đã đổi và chỉ biên dịch lại phần thay đổi.
 
 Kết quả kiểm thử: [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md).
 

@@ -20,11 +20,30 @@ if [ ! -d "$SRC" ]; then
   rmdir "$WORK/.unpack"
 fi
 cd "$SRC"
+# Apply patches/. The first line of the stamp file identifies the patch set
+# that is applied, the other lines list the files it touches. When the patch
+# set changes (e.g. after "git pull"), those files are first restored from
+# the tarball, so the existing build folders can be kept and only what
+# changed is recompiled.
+STAMP=$SRC/.windows-patchset
+want=$(cat "$REPO"/patches/*.patch | sha256sum | cut -d' ' -f1)
+if [ "$(head -1 "$STAMP" 2>/dev/null)" = "$want" ]; then
+  echo "   patches already applied"
+  exit 0
+fi
+grep -hE '^\+\+\+ b/' "$REPO"/patches/*.patch | sed 's#^+++ b/##' | sort -u > "$WORK/.touched.txt"
+{ cat "$WORK/.touched.txt"; tail -n +2 "$STAMP" 2>/dev/null || true; } | sort -u > "$WORK/.restore.txt"
+echo ">>> Restoring $(wc -l < "$WORK/.restore.txt") files to their original state"
+while read -r f; do rm -f "$f" "$f.orig" "$f.rej"; done < "$WORK/.restore.txt"
+tar -tzf "$WORK/$TARBALL" | sort > "$WORK/.members.txt"
+sed "s#^#siesta-$SIESTA_VERSION/#" "$WORK/.restore.txt" | comm -12 - "$WORK/.members.txt" > "$WORK/.extract.txt"
+tar -xzf "$WORK/$TARBALL" -C "$WORK" -T "$WORK/.extract.txt"
 for p in "$REPO"/patches/*.patch; do
-  if patch -p1 -R --dry-run -s -f < "$p" >/dev/null 2>&1; then
-    echo "   already applied: $(basename "$p")"
-  else
-    echo "   applying: $(basename "$p")"
-    patch -p1 -f < "$p"
-  fi
+  echo "   applying: $(basename "$p")"
+  patch -p1 -f -s < "$p"
 done
+{ echo "$want"; cat "$WORK/.touched.txt"; } > "$STAMP"
+# The source changed: whatever build_all.sh built, tested or packaged before
+# is out of date (both variants).
+rm -f "$STAGES"/build* "$STAGES"/test* "$STAGES"/package* 2>/dev/null || true
+rm -f "$WORK/.touched.txt" "$WORK/.restore.txt" "$WORK/.members.txt" "$WORK/.extract.txt"
