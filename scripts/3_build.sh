@@ -3,7 +3,8 @@
 #   FRESH=1            reconfigure from scratch (drops the CMake cache)
 #   BUILD_TIMEOUT=sec  kill the compile step if it runs longer (default 5400)
 #   EXTRA_CMAKE_ARGS   extra arguments for the configure step
-#   MPI_TEST_PROCS     MPI variant: processes per test run (default 4)
+#   MPI_TEST_PROCS     MPI variant: processes per test run (default 4, which is
+#                      also the most that the SIESTA tests use)
 #   SIESTA_MARCH       CPU baseline for the binaries (default x86-64-v2, which
 #                      runs on any 64-bit CPU since ~2009). Use "native" to tune
 #                      for the build machine only, or x86-64-v3 to require AVX2.
@@ -45,6 +46,11 @@ if [ "$SIESTA_VARIANT" = mpi ]; then
     -DMPIEXEC_EXECUTABLE:STRING=mpiexec
     "-DMPIEXEC_NP:STRING=mpiexec -n $NP"
     "-DMPIEXEC_1P:STRING=mpiexec -n 1"
+    # Without this the number of processes of the SIESTA tests follows the
+    # number of cores of the build machine (2 on a GitHub runner), and the
+    # reference results of the PEXSI tests are only matched with 4.
+    # (SIESTA itself never uses more than 4, whatever this limit is.)
+    "-DSIESTA_TESTS_MPI_MAX_NUMPROCS=$NP"
   )
 else
   VARIANT_ARGS=(-DSIESTA_WITH_MPI=OFF)
