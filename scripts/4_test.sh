@@ -17,8 +17,10 @@
 # The result of a step is the result of the last pass that executed it.
 #
 # Guards against hangs:
-#   - every test is killed after TEST_TIMEOUT seconds (default 180)
-#   - every pass is killed after RUN_TIMEOUT seconds (default 2400)
+#   - every test is killed after TEST_TIMEOUT seconds (default 180; 900 for
+#     the MPI variant)
+#   - every pass is killed after RUN_TIMEOUT seconds (default 2400; 5400 for
+#     the MPI variant)
 #   - a one-line checkpoint is written to $BLD/ctest_checkpoint.txt before and
 #     after each pass, and full logs to $BLD/ctest_pass_<pass>.log
 #
@@ -31,8 +33,10 @@ set -uo pipefail
 source "$(dirname "$0")/env.sh"
 cd "$BLD"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
-if [ "$SIESTA_VARIANT" = mpi ]; then DEFJ=2; else DEFJ=6; fi
-T=${TEST_TIMEOUT:-180}; RT=${RUN_TIMEOUT:-2400}; TJ=${TEST_JOBS:-$DEFJ}
+# (the two PEXSI tests of the MPI variant are 1359-atom runs that take a few
+# minutes each)
+if [ "$SIESTA_VARIANT" = mpi ]; then DEFJ=2; DEFT=900; DEFRT=5400; else DEFJ=6; DEFT=180; DEFRT=2400; fi
+T=${TEST_TIMEOUT:-$DEFT}; RT=${RUN_TIMEOUT:-$DEFRT}; TJ=${TEST_JOBS:-$DEFJ}
 # (a regex must not start with "-": ctest would take it for an option)
 SETUP='[-](mkdir|fdf-setup|files-setup)$'
 LATE='(\[verify\]|_verify|[-]files-cleanup)$'

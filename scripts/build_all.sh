@@ -25,9 +25,13 @@ run setup   1_setup_msys2.sh
 # it is what detects a new patch set. The source tree is shared by both variants.
 echo ">>> source started $(date +%H:%M:%S)"
 bash "$HERE/2_get_source.sh"
+if [ "$SIESTA_VARIANT" = mpi ]; then
+  run deps  2b_netcdf_parallel.sh
+fi
 run build   3_build.sh
 if [ -z "${SKIP_TESTS:-}" ]; then
   run test  4_test.sh
 fi
 run package 5_package.sh
+run smoke   6_smoke_test.sh
 echo ">>> ALL DONE: $DIST"

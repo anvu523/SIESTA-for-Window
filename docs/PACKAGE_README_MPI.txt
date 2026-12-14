@@ -5,9 +5,11 @@ Native Windows build of SIESTA. No WSL, MSYS2 or Cygwin is needed to run it.
 
   Compiler      gfortran / gcc (MSYS2 UCRT64)
   Parallelism   MPI (Microsoft MPI) + OpenMP
-  Solvers       LAPACK/ScaLAPACK, ELPA, ELSI (ELPA, OMM, NTPoly)
-  Libraries     OpenBLAS (BLAS/LAPACK), ScaLAPACK, libxc, NetCDF-4, FFTW3,
-                DFT-D3, flook (Lua scripting), Wannier90 wrapper
+  Solvers       LAPACK/ScaLAPACK, ELPA, ELSI (ELPA, OMM, NTPoly, PEXSI),
+                PEXSI (SIESTA's own interface)
+  Libraries     OpenBLAS (BLAS/LAPACK), ScaLAPACK, libxc, NetCDF-4 with
+                parallel I/O, FFTW3, DFT-D3, flook (Lua scripting),
+                Wannier90 wrapper
   bin\          siesta.exe, tbtrans.exe and the SIESTA utilities together with
                 every DLL they need, except Microsoft MPI
 
@@ -34,11 +36,16 @@ the PC has physical cores, or the run becomes much slower.
 
 ELSI solvers are selected in the .fdf file, for example:
      SolutionMethod  elsi
-     ELSI.Solver     elpa
+     ELSI.Solver     elpa          (or omm, ntpoly, pexsi)
+PEXSI is meant for large systems; for a small molecule its default settings
+give an energy that differs slightly from diagonalisation.
+
+NetCDF output (CDF.Save T) is written by the first process. With CDF.MPI T all
+processes write their part of the file together.
 
 Not available in this build
 ---------------------------
-- PEXSI, the GPU code paths of ELPA, NetCDF parallel I/O.
+- The GPU code paths of ELPA, an external ELPA library, CheSS.
 
 The first run after unpacking can be slow while Windows Defender scans the
 new .exe and .dll files.

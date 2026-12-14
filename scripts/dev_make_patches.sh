@@ -32,15 +32,24 @@ gen 0005-flook-lua-generic-platform.patch External/Lua-Engine/CMakeLists.txt
 # POSIX FIFOs emulated with Windows named pipes, and SIESTA started with
 # CreateProcess instead of a Unix shell line: the QM/MM driver, the
 # siesta-as-subroutine interfaces (pipes and sockets) and libsiestaqmmm
-gen 0006-fifo-emulation-pipes-and-qmmm.patch Src/win32_fifo.c Src/win32_fifo_m.F90 \
+gen 0006-fifo-emulation-pipes-and-qmmm.patch Src/win32_fifo.c Src/win32_fifo.F90 \
     Src/iopipes.F90 Src/fsiesta_pipes.F90 Src/fsiesta_sockets.F90 Src/qmmm/qmmm_interface.F90 \
-    Util/QMMM-driver/Src/qmmm_fsiesta.F90 Util/QMMM-driver/Src/siesta_qmmm.F90 \
+    Util/QMMM-driver/Src/qmmm_fsiesta.F90 \
     Util/libsiestaqmmm/siestaqmmm_m.F90
 # lfind()/sysconf() differences, needed by the ELPA sources inside ELSI
 gen 0007-posix-compat-header.patch Src/win32_posix_compat.h
+# "mkdir -p", "cp", "cat >>", "rm -f" and "echo >>" shell lines replaced by
+# procedures of the posix_calls module that also work with cmd.exe
+gen 0008-portable-shell-commands.patch Src/posix_calls.f90 Util/JobList/Src/posix_calls.f90 \
+    Src/fsiesta_mpi.F90 Util/TS/TBtrans/m_tbt_save.F90 Util/JobList/Src/jobList.f90 \
+    Util/QMMM-driver/Src/siesta_qmmm.F90
+# Not specific to Windows: the NetCDF wrapper took a negative communicator
+# handle for "no communicator", which switched off NetCDF parallel I/O
+# (CDF.MPI) with MPICH-type MPI libraries, MS-MPI included
+gen 0009-ncdf-negative-mpi-communicator.patch Src/easy-ncdf/netcdf_ncdf.F90
 
 # Every file that differs between the two trees must be in one of the patches
-missing=$({ diff -rq --exclude='_build*' --exclude='*.orig' --exclude='*.rej' "$A" "$B" || true; } |
+missing=$({ diff -rq --exclude='_build*' --exclude='*.orig' --exclude='*.rej' --exclude=.windows-patchset "$A" "$B" || true; } |
   sed -E -e "s#^Files $A/(.*) and .* differ\$#\1#" -e "s#^Only in $B/?(.*): (.*)\$#\1/\2#" -e 's#^/##' |
   sort | comm -23 - <(sort -u "$COVERED"))
 rm -f "$COVERED"

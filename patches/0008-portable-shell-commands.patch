@@ -1,0 +1,466 @@
+--- a/Src/posix_calls.f90
++++ b/Src/posix_calls.f90
+@@ -7,6 +7,10 @@
+   public :: system
+   public :: chdir
+   public :: getcwd
++  public :: mkdir_p
++  public :: copy_files
++  public :: append_file
++  public :: remove_file
+ 
+   private
+ 
+@@ -141,4 +145,146 @@
+ 
+   end subroutine getcwd
+   
++
++  !< Whether this is a native Windows process. There, `system` hands the
++  !< command line to cmd.exe instead of a POSIX shell, and the current
++  !< directory starts with a drive letter ("C:\...") or is a UNC path.
++  function native_windows() result(win)
++    logical :: win
++    logical, save :: first = .true.
++    logical, save :: is_win = .false.
++    character(len=1024) :: cwd
++    integer :: ierr
++
++    if ( first ) then
++      cwd = ' '
++      call getcwd(cwd, ierr)
++      if ( ierr == 0 ) then
++        is_win = ( cwd(2:2) == ':' ) .or. ( cwd(1:2) == achar(92)//achar(92) )
++      end if
++      first = .false.
++    end if
++    win = is_win
++
++  end function native_windows
++
++  !< Path with the separators cmd.exe expects and no trailing separator
++  function windows_path(path) result(wpath)
++    character(len=*), intent(in) :: path
++    character(len=len_trim(path)) :: wpath
++    integer :: i, n
++
++    wpath = trim(path)
++    do i = 1, len(wpath)
++      if ( wpath(i:i) == '/' ) wpath(i:i) = achar(92)
++    end do
++    n = len(wpath)
++    do while ( n > 1 )
++      if ( wpath(n:n) /= achar(92) ) exit
++      if ( wpath(n-1:n-1) == ':' ) exit   ! keep "C:\"
++      wpath(n:n) = ' '
++      n = n - 1
++    end do
++
++  end function windows_path
++
++  !< Create a directory, and its parents if needed ("mkdir -p").
++  !< It is not an error if the directory exists already.
++  subroutine mkdir_p(path, stat)
++    character(len=*), intent(in)   :: path
++    integer, optional, intent(out) :: stat
++
++    integer :: ierr
++
++    if ( native_windows() ) then
++      ! (mkdir of cmd.exe creates the intermediate directories)
++      call system( 'if not exist "'//trim(windows_path(path))//achar(92)// &
++                   '" mkdir "'//trim(windows_path(path))//'"', ierr )
++    else
++      call system( 'mkdir -p '//trim(path), ierr )
++    end if
++    if ( present(stat) ) stat = ierr
++
++  end subroutine mkdir_p
++
++  !< Copy files into a directory ("cp -f" or "cp -n").
++  !< `files` is a blank-separated list of file names, which may contain
++  !< wildcards. Names that match nothing are skipped silently.
++  !< With `overwrite=.false.` existing files in `dir` are kept.
++  subroutine copy_files(files, dir, overwrite)
++    character(len=*), intent(in)  :: files
++    character(len=*), intent(in)  :: dir
++    logical, intent(in), optional :: overwrite
++
++    logical :: replace
++    integer :: i, j, n
++    character(len=len_trim(dir)+1) :: wdir
++
++    replace = .true.
++    if ( present(overwrite) ) replace = overwrite
++
++    if ( .not. native_windows() ) then
++      if ( replace ) then
++        call system( 'cp -f '//trim(files)//' '//trim(dir)//' 2> /dev/null' )
++      else
++        call system( 'cp -n '//trim(files)//' '//trim(dir)//' 2> /dev/null' )
++      end if
++      return
++    end if
++
++    ! cmd.exe: one command per name in the list
++    wdir = trim(windows_path(dir))//achar(92)
++    n = len_trim(files)
++    i = 1
++    do while ( i <= n )
++      if ( files(i:i) == ' ' ) then
++        i = i + 1
++        cycle
++      end if
++      j = index(files(i:n), ' ')
++      if ( j == 0 ) then
++        j = n
++      else
++        j = i + j - 2
++      end if
++      if ( replace ) then
++        call system( 'copy /y "'//trim(windows_path(files(i:j)))//'" "'// &
++                     trim(wdir)//'" >nul 2>&1' )
++      else
++        call system( 'for %f in ("'//trim(windows_path(files(i:j)))// &
++                     '") do @if not exist "'//trim(wdir)//'%~nxf" copy "%~f" "'// &
++                     trim(wdir)//'" >nul 2>&1' )
++      end if
++      i = j + 1
++    end do
++
++  end subroutine copy_files
++
++  !< Append the contents of file `source` to file `dest` ("cat source >> dest")
++  subroutine append_file(source, dest)
++    character(len=*), intent(in) :: source, dest
++
++    if ( native_windows() ) then
++      call system( 'type "'//trim(windows_path(source))//'" >> "'// &
++                   trim(windows_path(dest))//'" 2>nul' )
++    else
++      call system( 'cat '//trim(source)//' >> '//trim(dest) )
++    end if
++
++  end subroutine append_file
++
++  !< Delete a file if it exists ("rm -f")
++  subroutine remove_file(file)
++    character(len=*), intent(in) :: file
++
++    logical :: exists
++    integer :: iu, ierr
++
++    inquire( file=trim(file), exist=exists )
++    if ( .not. exists ) return
++    open( newunit=iu, file=trim(file), status='old', iostat=ierr )
++    if ( ierr == 0 ) close( iu, status='delete', iostat=ierr )
++
++  end subroutine remove_file
++
+ end module posix_calls
+--- a/Util/JobList/Src/posix_calls.f90
++++ b/Util/JobList/Src/posix_calls.f90
+@@ -3,6 +3,10 @@
+   public :: system
+   public :: chdir
+   public :: getcwd
++  public :: mkdir_p
++  public :: copy_files
++  public :: append_file
++  public :: remove_file
+   
+   private
+ 
+@@ -102,6 +106,148 @@
+   
+ end subroutine getcwd
+ 
++
++  !< Whether this is a native Windows process. There, `system` hands the
++  !< command line to cmd.exe instead of a POSIX shell, and the current
++  !< directory starts with a drive letter ("C:\...") or is a UNC path.
++  function native_windows() result(win)
++    logical :: win
++    logical, save :: first = .true.
++    logical, save :: is_win = .false.
++    character(len=1024) :: cwd
++    integer :: ierr
++
++    if ( first ) then
++      cwd = ' '
++      call getcwd(cwd, ierr)
++      if ( ierr == 0 ) then
++        is_win = ( cwd(2:2) == ':' ) .or. ( cwd(1:2) == achar(92)//achar(92) )
++      end if
++      first = .false.
++    end if
++    win = is_win
++
++  end function native_windows
++
++  !< Path with the separators cmd.exe expects and no trailing separator
++  function windows_path(path) result(wpath)
++    character(len=*), intent(in) :: path
++    character(len=len_trim(path)) :: wpath
++    integer :: i, n
++
++    wpath = trim(path)
++    do i = 1, len(wpath)
++      if ( wpath(i:i) == '/' ) wpath(i:i) = achar(92)
++    end do
++    n = len(wpath)
++    do while ( n > 1 )
++      if ( wpath(n:n) /= achar(92) ) exit
++      if ( wpath(n-1:n-1) == ':' ) exit   ! keep "C:\"
++      wpath(n:n) = ' '
++      n = n - 1
++    end do
++
++  end function windows_path
++
++  !< Create a directory, and its parents if needed ("mkdir -p").
++  !< It is not an error if the directory exists already.
++  subroutine mkdir_p(path, stat)
++    character(len=*), intent(in)   :: path
++    integer, optional, intent(out) :: stat
++
++    integer :: ierr
++
++    if ( native_windows() ) then
++      ! (mkdir of cmd.exe creates the intermediate directories)
++      call system( 'if not exist "'//trim(windows_path(path))//achar(92)// &
++                   '" mkdir "'//trim(windows_path(path))//'"', ierr )
++    else
++      call system( 'mkdir -p '//trim(path), ierr )
++    end if
++    if ( present(stat) ) stat = ierr
++
++  end subroutine mkdir_p
++
++  !< Copy files into a directory ("cp -f" or "cp -n").
++  !< `files` is a blank-separated list of file names, which may contain
++  !< wildcards. Names that match nothing are skipped silently.
++  !< With `overwrite=.false.` existing files in `dir` are kept.
++  subroutine copy_files(files, dir, overwrite)
++    character(len=*), intent(in)  :: files
++    character(len=*), intent(in)  :: dir
++    logical, intent(in), optional :: overwrite
++
++    logical :: replace
++    integer :: i, j, n
++    character(len=len_trim(dir)+1) :: wdir
++
++    replace = .true.
++    if ( present(overwrite) ) replace = overwrite
++
++    if ( .not. native_windows() ) then
++      if ( replace ) then
++        call system( 'cp -f '//trim(files)//' '//trim(dir)//' 2> /dev/null' )
++      else
++        call system( 'cp -n '//trim(files)//' '//trim(dir)//' 2> /dev/null' )
++      end if
++      return
++    end if
++
++    ! cmd.exe: one command per name in the list
++    wdir = trim(windows_path(dir))//achar(92)
++    n = len_trim(files)
++    i = 1
++    do while ( i <= n )
++      if ( files(i:i) == ' ' ) then
++        i = i + 1
++        cycle
++      end if
++      j = index(files(i:n), ' ')
++      if ( j == 0 ) then
++        j = n
++      else
++        j = i + j - 2
++      end if
++      if ( replace ) then
++        call system( 'copy /y "'//trim(windows_path(files(i:j)))//'" "'// &
++                     trim(wdir)//'" >nul 2>&1' )
++      else
++        call system( 'for %f in ("'//trim(windows_path(files(i:j)))// &
++                     '") do @if not exist "'//trim(wdir)//'%~nxf" copy "%~f" "'// &
++                     trim(wdir)//'" >nul 2>&1' )
++      end if
++      i = j + 1
++    end do
++
++  end subroutine copy_files
++
++  !< Append the contents of file `source` to file `dest` ("cat source >> dest")
++  subroutine append_file(source, dest)
++    character(len=*), intent(in) :: source, dest
++
++    if ( native_windows() ) then
++      call system( 'type "'//trim(windows_path(source))//'" >> "'// &
++                   trim(windows_path(dest))//'" 2>nul' )
++    else
++      call system( 'cat '//trim(source)//' >> '//trim(dest) )
++    end if
++
++  end subroutine append_file
++
++  !< Delete a file if it exists ("rm -f")
++  subroutine remove_file(file)
++    character(len=*), intent(in) :: file
++
++    logical :: exists
++    integer :: iu, ierr
++
++    inquire( file=trim(file), exist=exists )
++    if ( .not. exists ) return
++    open( newunit=iu, file=trim(file), status='old', iostat=ierr )
++    if ( ierr == 0 ) close( iu, status='delete', iostat=ierr )
++
++  end subroutine remove_file
++
+ !!! See also
+ !!! https://stackoverflow.com/questions/30279228/is-there-an-alternative-to-getcwd-in-fortran-2003-2008
+ !!! for "Windows" code
+--- a/Src/fsiesta_mpi.F90
++++ b/Src/fsiesta_mpi.F90
+@@ -261,7 +261,7 @@
+ 
+ subroutine siesta_launch( label, nNodes, comm, comm_int, comm_id, launcher, localhost )
+ #ifdef MPI
+-  use posix_calls, only: system
++  use posix_calls, only: mkdir_p, copy_files
+   use mpi_siesta, only: MPI_Initialized, MPI_Init, MPI_Comm_Size
+   use mpi_siesta, only: MPI_Comm_Rank, MPI_AllReduce, mpi_comm_dup
+   use mpi_siesta, only: MPI_Comm_Split, MPI_AllGather, MPI_Bcast
+@@ -429,10 +429,10 @@
+      ! different communicators, such as the 'color' for splitting
+      ! to create different subdirectories  (dir_label set according to use mode)
+ 
+-    call system('mkdir -p '//trim(dir_label))
++    call mkdir_p(trim(dir_label))
+ !!    call system('cp -n ' // trim(label) // '.* ' // trim(dir_label))
+-    call system('cp -n *.fdf *.vps *.psf *.ion ' &
+-                // trim(dir_label) // ' 2> /dev/null')
++    call copy_files('*.fdf *.vps *.psf *.ion', trim(dir_label), &
++                    overwrite=.false.)
+   endif
+ 
+   ! Set the whole-siesta-instance (dft calc) communicator
+--- a/Util/TS/TBtrans/m_tbt_save.F90
++++ b/Util/TS/TBtrans/m_tbt_save.F90
+@@ -160,7 +160,7 @@
+   subroutine init_save_options()
+     use m_verbosity, only: verbosity
+     use parallel, only : IONode
+-    use posix_calls, only: system
++    use posix_calls, only: mkdir_p
+ #ifdef NCDF_PARALLEL
+     use parallel, only : Nodes
+ #endif
+@@ -207,8 +207,7 @@
+           if ( verbosity > 3 ) &
+                write(*,'(2a)') '*** Trying to create non-existing directory: ', &
+                trim(save_dir)
+-          ! TODO OS call
+-          call system('mkdir -p '//trim(save_dir))
++          call mkdir_p(trim(save_dir))
+        end if
+     end if
+ #ifdef MPI
+--- a/Util/JobList/Src/jobList.f90
++++ b/Util/JobList/Src/jobList.f90
+@@ -8,6 +8,7 @@
+ module jobList
+ 
+   use posix_calls, only: system, chdir, getcwd
++  use posix_calls, only: mkdir_p, copy_files, append_file, remove_file
+   
+   implicit none
+ 
+@@ -159,9 +160,8 @@
+     myDir = trim(dir) // trim(listName) // '/'
+     ! Create a new directory for this list and copy files to it
+     if (task=='run') then
+-      call system('mkdir -p ' // trim(myDir))
+-      call system('cp -f ' // trim(files) // ' ' // trim(myDir) // &
+-                  ' 2> /dev/null' )
++      call mkdir_p(trim(myDir))
++      call copy_files(trim(files), trim(myDir))
+       call chdir(trim(myDir))
+     endif
+   endif ! (listName==' ')
+@@ -254,12 +254,14 @@
+     else
+       fileOut = trim(myDir)//trim(listName)//'.results'
+     endif
+-    call system('rm -f '//trim(fileOut))  ! clear output file, if it exists
++    call remove_file(trim(fileOut))  ! clear output file, if it exists
+     do iCase = 1,nCases
+       if (caseType(iCase)=='list') then
+         fileIn = trim(caseDir(iCase))//trim(caseName(iCase))//'.results'
+-        call system('cat '//trim(fileIn)//' >> '//trim(fileOut))
+-        call system('echo '' '' >> '//trim(fileOut))
++        call append_file(trim(fileIn), trim(fileOut))
++        open(unitOut,file=trim(fileOut),position='append',status='unknown')
++        write(unitOut,'(a)') ' '
++        close(unitOut)
+       else
+         call readResult( caseDir(iCase), myRequest, caseName(iCase), &
+                          results=results )
+@@ -364,9 +366,8 @@
+ 
+   ! Create a new directory for this job and copy files to it
+   jobDir = trim(dir) // trim(jobName) // '/'
+-  call system('mkdir -p ' // trim(jobDir))
+-  call system('cp -f ' // trim(files) // ' ' // trim(jobDir) // &
+-              ' 2> /dev/null')
++  call mkdir_p(trim(jobDir))
++  call copy_files(trim(files), trim(jobDir))
+ 
+   ! Parse job-specifications line
+   myLine = jobLine
+--- a/Util/QMMM-driver/Src/siesta_qmmm.F90
++++ b/Util/QMMM-driver/Src/siesta_qmmm.F90
+@@ -38,6 +38,7 @@
+   use m_stress            , only : cstress, kin_stress, mstress, tstress, stress
+   use m_timestamp         , only : timestamp
+   use parallel            , only : IOnode
++  use posix_calls         , only : mkdir_p, copy_files
+   use precision           , only : dp
+   use siesta_geom         , only : na_u, ucell, vcell, xa, va, isa, &
+                                    volume_of_some_cell
+@@ -98,6 +99,7 @@
+ 
+   ! General variables.
+   integer  :: i, ia, istep, ix, j, jx, nspec, step
++  integer  :: iu_dirs
+   logical  :: foundxv, relaxd, has_qm, has_mm
+   real(dp) :: alat
+ 
+@@ -277,8 +279,8 @@
+           resonance(i)%path=trim(string_path)
+ 
+           ! IS THIS A GOOD IDEA??
+-          call system( 'mkdir -p '//trim(resonance(i)%path) )
+-          call system( 'cp *.psf '//trim(resonance(i)%path) )
++          call mkdir_p( trim(resonance(i)%path) )
++          call copy_files( '*.psf', trim(resonance(i)%path) )
+         enddo
+       endif
+ 
+@@ -501,11 +503,13 @@
+     ! Launch siesta process
+ 
+     if ( num_resonances > 1 )  then
+-      call system('rm -f directories')
+-
++      ! (written directly: "rm" and "echo >>" need a Unix shell)
++      open( newunit = iu_dirs, file = 'directories', status = 'replace', &
++            action = 'write' )
+       do i = 1, num_resonances
+-        call system( 'echo '//trim(resonance(i)%path)//' >> directories' )
++        write( iu_dirs, '(a)' ) trim(resonance(i)%path)
+       enddo
++      close( iu_dirs )
+     endif
+ 
+     ! Write the 'siesta_qmmmslabel.siesta.fdf' file to be read by siesta

@@ -10,7 +10,8 @@ Từ cùng một bộ mã nguồn đã vá có thể build hai biến thể:
 | | Biến thể OpenMP (mặc định) | Biến thể MPI (`SIESTA_VARIANT=mpi`) |
 |---|---|---|
 | Chạy song song | nhiều luồng OpenMP | nhiều tiến trình MPI (Microsoft MPI), kèm OpenMP |
-| Bộ giải song song | LAPACK đa luồng | ScaLAPACK, ELPA (`Diag.Algorithm elpa`) và ELSI kèm ELPA, OMM, NTPoly |
+| Bộ giải song song | LAPACK đa luồng | ScaLAPACK, ELPA (`Diag.Algorithm elpa`), ELSI kèm ELPA, OMM, NTPoly, PEXSI và giao diện PEXSI riêng của SIESTA (`SolutionMethod pexsi`) |
+| NetCDF | NetCDF-4 | NetCDF-4 có ghi/đọc song song (MPI-IO), bật bằng `CDF.MPI T` |
 | Cần cài thêm khi chạy | không | Microsoft MPI (miễn phí, có lệnh `mpiexec`) |
 | Thư mục gói | `SIESTA-5.4.2-win64` | `SIESTA-5.4.2-win64-mpi` |
 
@@ -24,12 +25,13 @@ khiển QM/MM `siesta_qmmm` với `QMMM.Driver.Type pipe`, gọi SIESTA như ch�
 trình con qua pipe (`MD.TypeOfRun forces`) và thư viện `libsiestaqmmm`.
 
 Dùng máy cá nhân thì biến thể OpenMP là đủ và đơn giản nhất. Biến thể MPI có
-lợi khi hệ lớn hoặc nhiều điểm k, và là biến thể duy nhất có ELSI/ELPA.
+lợi khi hệ lớn hoặc nhiều điểm k, và là biến thể duy nhất có ELSI/ELPA/PEXSI.
 
 Không có:
 
-- **PEXSI** (cần SuperLU_DIST, ParMETIS và bộ công cụ C++ MPI chưa dựng ở đây) và các nhánh **GPU** của ELPA.
-- Ghi NetCDF song song trong biến thể MPI.
+- Các nhánh **GPU** của ELPA: cần bộ CUDA, mà thư viện CUDA trên Windows làm cho trình biên dịch của Microsoft chứ không dùng được với MinGW-w64.
+- Thư viện **ELPA cài ngoài** (`SIESTA_WITH_ELPA`): hệ thống build của ELPA không hỗ trợ Windows. Bản ELPA đi kèm ELSI được dùng thay, cả qua ELSI lẫn qua `Diag.Algorithm elpa`.
+- **CheSS** (còn ở mức thử nghiệm trong SIESTA, cần các thư viện BigDFT vốn không có cho Windows).
 
 ## Cách chạy
 
@@ -70,11 +72,17 @@ mpiexec -n 4 siesta.exe ten_bai.fdf > ten_bai.out
    `winget install -e --id Microsoft.msmpi`.
 
 Script tự tải mã nguồn chính thức, kiểm tra SHA-256, áp bản vá, biên dịch,
-chạy bộ kiểm thử và đóng gói vào `dist/SIESTA-5.4.2-win64` (hoặc
-`-win64-mpi`). Sau mỗi giai đoạn script lưu một mốc, nên nếu bị ngắt giữa
+chạy bộ kiểm thử, đóng gói vào `dist/SIESTA-5.4.2-win64` (hoặc `-win64-mpi`)
+rồi chạy thử gói vừa đóng. Với biến thể MPI, script còn tải và build HDF5,
+NetCDF-C, NetCDF-Fortran có hỗ trợ ghi song song (các gói có sẵn của MSYS2
+không có). Sau mỗi giai đoạn script lưu một mốc, nên nếu bị ngắt giữa
 chừng thì chạy lại sẽ tiếp tục từ giai đoạn dở. Hai biến thể dùng chung mã
 nguồn nhưng có thư mục build riêng. Sau khi `git pull`, chỉ cần chạy lại:
 script tự áp lại các bản vá đã đổi và chỉ biên dịch lại phần thay đổi.
+
+Mỗi lần đẩy mã lên GitHub, hai biến thể được build và kiểm thử tự động bằng
+GitHub Actions (`.github/workflows/build.yml`); gói kết quả tải được ở mục
+Actions của repo.
 
 Kết quả kiểm thử: [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md).
 

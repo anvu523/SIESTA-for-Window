@@ -4,7 +4,7 @@
      real(dp) :: cutoff
      integer :: i, nvals
      logical :: spiral
-+    ! SIESTA for Windows: gfortran (MinGW) emits an external reference to
++    ! Windows: gfortran (MinGW) emits an external reference to
 +    ! `process_k_cell_` when an internal procedure calls the host's optional
 +    ! dummy procedure. Call it through a local procedure pointer instead.
 +    procedure(my_sub), pointer :: pkc

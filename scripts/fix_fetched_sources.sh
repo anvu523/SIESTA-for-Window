@@ -99,4 +99,57 @@ end module
 EOT
   echo "   fixed: ELPA aligned_mem.f90 (posix_memalign/free -> _aligned_malloc/_aligned_free)"
 fi
+# PEXSI (inside ELSI, MPI variant only):
+# - prints a stack trace with the glibc functions backtrace() and
+#   backtrace_symbols() from <execinfo.h> when it throws. Windows has no such
+#   header; leave the trace out there.
+# - uses the POSIX generator srand48()/drand48(), which the Windows C runtime
+#   lacks. Supply it (same 48-bit linear congruential formula).
+f="$BLD"/_deps/elsi-src/external/PEXSI/include/pexsi/environment.hpp
+if [ -f "$f" ] && ! grep -q 'SIESTA for Windows' "$f"; then
+  blk=$(mktemp)
+  cat > "$blk" <<'EOT'
+#ifdef _WIN32 /* SIESTA for Windows: no execinfo.h, no drand48() */
+#include <stdint.h>
+inline uint64_t & pexsi_rand48_state() { static uint64_t x = 0x1234ABCD330EULL; return x; }
+inline void srand48(long seed) { pexsi_rand48_state() = (((uint64_t) (uint32_t) seed) << 16) | 0x330EULL; }
+inline double drand48() {
+  uint64_t & x = pexsi_rand48_state();
+  x = (x * 0x5DEECE66DULL + 0xBULL) & 0xFFFFFFFFFFFFULL;
+  return (double) x / 281474976710656.0;
+}
+#else
+#include <execinfo.h>
+#endif
+EOT
+  sed -i -E \
+    -e "/^#include <execinfo.h>/{r $blk" -e 'd}' \
+    -e 's|^( *)void \* array\[25\];|#ifndef _WIN32\n&|' \
+    -e 's|^( *)free\(symbols\);[^\r]*|&\n#endif|' \
+    "$f"
+  rm -f "$blk"
+  if ! grep -q 'inline double drand48' "$f" || [ "$(grep -c '^#ifndef _WIN32' "$f")" -ne 1 ]; then
+    echo "ERROR: could not fix $f (PEXSI source has changed?)" >&2
+    exit 1
+  fi
+  echo "   fixed: PEXSI environment.hpp (no execinfo.h / backtrace / drand48 on Windows)"
+fi
+
+# SCOTCH (inside ELSI, used by PEXSI) can read and write compressed graph
+# files through a child process made with fork() and pipe(). No compression
+# library is enabled in this build, so that code is never reached, but it has
+# to compile: map pipe() to _pipe() and let fork() report failure.
+for f in "$BLD"/_deps/elsi-src/external/SCOTCH/src/libscotch/common_file_{compress,decompress}.c; do
+  [ -f "$f" ] || continue
+  grep -q 'SIESTA for Windows' "$f" && continue
+  sed -i -E \
+    -e 's|^#include +<sys/wait.h>[^\r]*|#ifndef _WIN32\n&\n#endif|' \
+    -e 's|^#include "common_file_compress.h"[^\r]*|&\n#ifdef _WIN32 /* SIESTA for Windows: no fork(), pipe(), waitpid() */\n#include <io.h>\n#include <fcntl.h>\n#define pipe(fd) _pipe (fd, 32768, _O_BINARY)\n#define fork() (-1)\n#define waitpid(pid, stat, opt) (-1)\n#endif|' \
+    "$f"
+  if ! grep -q '#define fork() (-1)' "$f"; then
+    echo "ERROR: could not fix $f (SCOTCH source has changed?)" >&2
+    exit 1
+  fi
+  echo "   fixed: SCOTCH $(basename "$f") (no fork/pipe on Windows)"
+done
 exit 0

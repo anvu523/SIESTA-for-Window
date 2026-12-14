@@ -9,8 +9,9 @@ pacman -S --needed --noconfirm \
   $P-openblas $P-libxc $P-netcdf-fortran $P-fftw \
   $P-python $P-python-ruamel-yaml
 if [ "$SIESTA_VARIANT" = mpi ]; then
-  # MS-MPI headers/import libraries and ScaLAPACK
-  pacman -S --needed --noconfirm $P-msmpi $P-scalapack
+  # MS-MPI headers/import libraries and ScaLAPACK; flex and bison generate
+  # the parser of PT-SCOTCH, which PEXSI needs (SIESTA asks for flex 2.6.4)
+  pacman -S --needed --noconfirm $P-msmpi $P-scalapack flex bison
   if ! command -v mpiexec >/dev/null 2>&1; then
     cat >&2 <<'EOT'
 ERROR: the Microsoft MPI runtime (mpiexec.exe, msmpi.dll) is not installed.

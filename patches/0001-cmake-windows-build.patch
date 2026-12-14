@@ -7,7 +7,7 @@
 -  else()
 +  elseif(NOT WIN32)
      # Linux-specific settings
-+    # (SIESTA for Windows: --enable-new-dtags only exists in ELF linkers, skip on Windows)
++    # (not on Windows: --enable-new-dtags only exists in ELF linkers)
      set(CMAKE_INSTALL_RPATH "\$ORIGIN/../${CMAKE_INSTALL_LIBDIR};${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}")
      # Use RUNPATH instead of RPATH
      set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--enable-new-dtags")
@@ -15,7 +15,7 @@
  
  endif()
  
-+# SIESTA for Windows:
++# Windows (MinGW-w64):
 +#  - sockets.c uses Winsock, so every target needs ws2_32.
 +#  - The default Windows stack is 1 MB (8 MB on Linux). SIESTA keeps large
 +#    automatic arrays on the stack (e.g. basis generation in atom.F) and
@@ -40,7 +40,7 @@
        message(WARNING "Falling back to legacy MPI interfaces")
      endif()
 -    set(SIESTA_WITH_MPI_INTERFACES "legacy" CACHE STRING  "Use legacy MPI interfaces" FORCE)
-+    # SIESTA for Windows: honour an explicit "none" (MS-MPI has no mpi_f08
++    # Windows: honour an explicit "none" (MS-MPI has no mpi_f08
 +    # module, and a few calls do not match the legacy interfaces).
 +    if (NOT SIESTA_WITH_MPI_INTERFACES STREQUAL "none")
 +      set(SIESTA_WITH_MPI_INTERFACES "legacy" CACHE STRING  "Use legacy MPI interfaces" FORCE)
@@ -56,19 +56,27 @@
    rusage.f90
 +  $<$<PLATFORM_ID:Windows>:win32_getrusage.c>
 +  $<$<PLATFORM_ID:Windows>:win32_fifo.c>
-+  $<$<PLATFORM_ID:Windows>:win32_fifo_m.F90>
++  $<$<PLATFORM_ID:Windows>:win32_fifo.F90>
    sankey_change_basis.F90
    save_density_matrix.F90
    savepsi.F
 --- a/Util/QMMM-driver/Src/CMakeLists.txt
 +++ b/Util/QMMM-driver/Src/CMakeLists.txt
-@@ -164,6 +164,9 @@
+@@ -155,6 +155,7 @@
+   ${top_srcdir}/parallel.F
+   ${top_srcdir}/periodic_table.f
+   ${top_srcdir}/pixmol.f
++  ${top_srcdir}/posix_calls.f90
+   ${top_srcdir}/precision.F
+   ${top_srcdir}/pxf.F90
+   ${top_srcdir}/randomg.f90
+@@ -164,6 +165,9 @@
    ${top_srcdir}/remove_intramol_pressure.f90
    ${top_srcdir}/reord.f
    ${top_srcdir}/rusage.f90
 +  $<$<PLATFORM_ID:Windows>:${top_srcdir}/win32_getrusage.c>
 +  $<$<PLATFORM_ID:Windows>:${top_srcdir}/win32_fifo.c>
-+  $<$<PLATFORM_ID:Windows>:${top_srcdir}/win32_fifo_m.F90>
++  $<$<PLATFORM_ID:Windows>:${top_srcdir}/win32_fifo.F90>
    ${top_srcdir}/siesta_cml.f90
    ${top_srcdir}/siesta_cmlsubs.F90
    ${top_srcdir}/siesta_geom.F90
@@ -79,7 +87,7 @@
    ${qmmmtop_srcdir}/precision.F
    ${qmmmtop_srcdir}/sockets.c
 +  $<$<PLATFORM_ID:Windows>:${qmmmtop_srcdir}/win32_fifo.c>
-+  $<$<PLATFORM_ID:Windows>:${qmmmtop_srcdir}/win32_fifo_m.F90>
++  $<$<PLATFORM_ID:Windows>:${qmmmtop_srcdir}/win32_fifo.F90>
  )
  
  add_library(${PROJECT_NAME}-libsiestaqmmm "${libsqmmm_sources}")
@@ -90,7 +98,7 @@
      ${top_srcdir}/sockets.c
      ${top_srcdir}/posix_calls.f90
 +    $<$<PLATFORM_ID:Windows>:${top_srcdir}/win32_fifo.c>
-+    $<$<PLATFORM_ID:Windows>:${top_srcdir}/win32_fifo_m.F90>
++    $<$<PLATFORM_ID:Windows>:${top_srcdir}/win32_fifo.F90>
  )
  set_target_properties(${PROJECT_NAME}.sockets-dispatch
    PROPERTIES
@@ -99,7 +107,7 @@
      ${top_srcdir}/pxf.F90
      ${top_srcdir}/posix_calls.f90
 +    $<$<PLATFORM_ID:Windows>:${top_srcdir}/win32_fifo.c>
-+    $<$<PLATFORM_ID:Windows>:${top_srcdir}/win32_fifo_m.F90>
++    $<$<PLATFORM_ID:Windows>:${top_srcdir}/win32_fifo.F90>
  )
  set_target_properties(${PROJECT_NAME}.pipes-dispatch
    PROPERTIES
@@ -110,7 +118,7 @@
      ${top_srcdir}/posix_calls.f90
      ${top_srcdir}/pxf.F90
 +    $<$<PLATFORM_ID:Windows>:${top_srcdir}/win32_fifo.c>
-+    $<$<PLATFORM_ID:Windows>:${top_srcdir}/win32_fifo_m.F90>
++    $<$<PLATFORM_ID:Windows>:${top_srcdir}/win32_fifo.F90>
  )
  
  if( SIESTA_INSTALL )

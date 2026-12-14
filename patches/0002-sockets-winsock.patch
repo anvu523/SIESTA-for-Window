@@ -1,13 +1,13 @@
 --- a/Src/sockets.c
 +++ b/Src/sockets.c
-@@ -36,13 +36,44 @@
+@@ -36,13 +36,71 @@
  
  #include <stdio.h>
  #include <stdlib.h>
 -#include <unistd.h>
  #include <string.h>
 +#ifdef _WIN32
-+/* SIESTA for Windows: Winsock2 instead of POSIX sockets.
++/* Windows: Winsock2 instead of POSIX sockets.
 +   AF_UNIX is supported since Windows 10 1803 (afunix.h). */
 +#include <winsock2.h>
 +#include <ws2tcpip.h>
@@ -28,6 +28,33 @@
 +   if (k == 0 || k >= MAX_PATH) strcpy(tmp, ".\\");
 +   snprintf(dst, n, "%sipi_%s", tmp, host);
 +}
++/* IPv4 address of this machine, for a driver that accepts connections from
++   other hosts (replaces the "ifconfig eth0 | awk ..." shell line).
++   host: blank-padded Fortran string of length *len; left blank if no
++   address other than the loopback one is found. */
++void win32_local_ip(char *host, int *len)
++{
++   char name[256];
++   struct addrinfo hints, *res, *p;
++
++   memset(host, ' ', (size_t) *len);
++   siesta_net_init();
++   if (gethostname(name, sizeof(name)) != 0) return;
++   memset(&hints, 0, sizeof(hints));
++   hints.ai_family = AF_INET;
++   hints.ai_socktype = SOCK_STREAM;
++   if (getaddrinfo(name, NULL, &hints, &res) != 0) return;
++   for (p = res; p != NULL; p = p->ai_next) {
++      const char *s = inet_ntoa(((struct sockaddr_in *) p->ai_addr)->sin_addr);
++      if (s != NULL && strncmp(s, "127.", 4) != 0) {
++         size_t n = strlen(s);
++         if (n > (size_t) *len) n = (size_t) *len;
++         memcpy(host, s, n);
++         break;
++      }
++   }
++   freeaddrinfo(res);
++}
 +#define SIESTA_NET_INIT() siesta_net_init()
 +#define SIESTA_UNIX_PATH(p, h) siesta_unix_path((p), sizeof(p), (h))
 +#define read(s, b, l)  recv((SOCKET)(s), (b), (l), 0)
@@ -46,7 +73,7 @@
  
  void open_socket(int *psockfd, int* inet, int* port, const char* host)
  /* Opens a socket.
-@@ -63,6 +94,8 @@
+@@ -63,6 +121,8 @@
  {
     int sockfd, ai_err;
  
@@ -55,7 +82,7 @@
     if (*inet>0)
     {  // creates an internet socket
        
-@@ -95,8 +128,7 @@
+@@ -95,8 +155,7 @@
        // fills up details of the socket addres
        memset(&serv_addr, 0, sizeof(serv_addr));
        serv_addr.sun_family = AF_UNIX;
@@ -65,7 +92,7 @@
        // creates a unix socket
    
        // creates the socket
-@@ -129,6 +161,8 @@
+@@ -129,6 +188,8 @@
  {
     int sockfd, srvsockfd, ai_err;
  
@@ -74,7 +101,7 @@
     if (*inet>0)
     {  // creates an internet socket
        
-@@ -175,8 +209,7 @@
+@@ -175,8 +236,7 @@
        // fills up details of the socket addres
        memset(&serv_addr, 0, sizeof(serv_addr));
        serv_addr.sun_family = AF_UNIX;

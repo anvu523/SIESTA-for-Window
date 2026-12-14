@@ -212,10 +212,10 @@
 +  return err;
 +}
 --- /dev/null
-+++ b/Src/win32_fifo_m.F90
++++ b/Src/win32_fifo.F90
 @@ -0,0 +1,114 @@
 +! ---
-+! SIESTA for Windows: Fortran interface to win32_fifo.c, which emulates the
++! Windows: Fortran interface to win32_fifo.c, which emulates the
 +! POSIX FIFOs (mkfifo) used by the QM/MM pipe interface with Windows named
 +! pipes. This file is only compiled on Windows.
 +! ---
@@ -345,7 +345,7 @@
  
      ! Open pipe
 +#ifdef SIESTA__WINDOWS
-+    ! SIESTA for Windows: the FIFO is emulated with a named pipe
++    ! Windows: the FIFO is emulated with a named pipe
 +    call fifo_wait( fname )
 +    open( unit=iuc, file=fifo_path(fname), form='formatted', status='old', &
 +          position='asis' )
@@ -378,7 +378,7 @@
  subroutine siesta_launch( label, nnodes, comm, launcher, localhost )
    use posix_calls, only: system
 +#ifdef SIESTA__WINDOWS
-+  ! SIESTA for Windows: FIFOs are emulated with named pipes (win32_fifo.c)
++  ! Windows: FIFOs are emulated with named pipes (win32_fifo.c)
 +  use win32_fifo_m, only: fifo_create, spawn_background
 +#endif
    implicit none
@@ -403,7 +403,7 @@
      write(task,*) ' ./siesta < ', trim(label)//'.fdf > ', trim(label)//'.out &'
    endif
 +#ifdef SIESTA__WINDOWS
-+  ! SIESTA for Windows: "siesta < in > out &" is a Unix shell line. Unless
++  ! Windows: "siesta < in > out &" is a Unix shell line. Unless
 +  ! the caller gave its own launcher command, start the process directly;
 +  ! siesta.exe is looked up in the folder of this program, the working
 +  ! folder and PATH.
@@ -485,7 +485,7 @@
      write(task,*) './siesta < ', trim(label)//'.fdf > ', trim(label)//'.out &'
    endif
 +#ifdef SIESTA__WINDOWS
-+  ! SIESTA for Windows: "siesta < in > out &" is a Unix shell line. Unless
++  ! Windows: "siesta < in > out &" is a Unix shell line. Unless
 +  ! the caller gave its own launcher command, start the process directly;
 +  ! siesta.exe is looked up in the folder of this program, the working
 +  ! folder and PATH.
@@ -508,6 +508,38 @@
  
  ! Create and open new socket for communication with siesta process
    call open_new_socket(label,localhost)
+@@ -314,12 +336,31 @@
+   if (local) then
+     host = 'localhost'
+   else
++#ifdef SIESTA__WINDOWS
++    ! Windows: there is no ifconfig. Ask the system for the
++    ! IPv4 address of this machine.
++    block
++      interface
++        subroutine win32_local_ip( host, n ) bind(C, name='win32_local_ip')
++          use iso_c_binding, only: c_char, c_int
++          character(kind=c_char) :: host(*)
++          integer(c_int)         :: n
++        end subroutine win32_local_ip
++      end interface
++      call win32_local_ip( host, len(host) )
++      if (host == ' ') then
++        print*, 'fsiesta ERROR: cannot find the IP address of this machine'
++        stop
++      endif
++    end block
++#else
+     call system("ifconfig eth0 | awk '/inet / { print $2 }'" // &
+                 "| sed 's/addr://' > my_ip_addr")
+     open(iu,file='my_ip_addr')
+     read(iu,*) host
+     close(iu)
+ !    call system("rm -f my_ip_addr")
++#endif
+   endif
+ 
+ ! Store data of process
 --- a/Src/qmmm/qmmm_interface.F90
 +++ b/Src/qmmm/qmmm_interface.F90
 @@ -69,6 +69,9 @@
@@ -525,7 +557,7 @@
      case (1)
        if ( IONode ) then
 +#ifdef SIESTA__WINDOWS
-+        ! SIESTA for Windows: the FIFOs are emulated with named pipes (see
++        ! Windows: the FIFOs are emulated with named pipes (see
 +        ! win32_fifo.c). We wait for the driver to create each of them and
 +        ! open it through its pipe name. (INQUIRE cannot be used to wait: it
 +        ! would use up one end of the pipe.)
@@ -562,7 +594,7 @@
  
     use fdf
 +#ifdef SIESTA__WINDOWS
-+   ! SIESTA for Windows: FIFOs are emulated with named pipes (win32_fifo.c)
++   ! Windows: FIFOs are emulated with named pipes (win32_fifo.c)
 +   use win32_fifo_m, only : fifo_create, fifo_path, spawn_background
 +#endif
  
@@ -573,7 +605,7 @@
        fpipe = trim(resonance(resonance_id)%path)//trim(label)//'.forces'
  
 +#ifdef SIESTA__WINDOWS
-+      ! SIESTA for Windows: no mkfifo. Nothing is left on disk either, so
++      ! Windows: no mkfifo. Nothing is left on disk either, so
 +      ! there is nothing to remove first.
 +      qpipe = trim(resonance(resonance_id)%path)//trim(label)//'.pc'
 +      call fifo_create( cpipe )
@@ -596,7 +628,7 @@
          siesta_bin_rel = siesta_bin
        endif
 +#ifdef SIESTA__WINDOWS
-+      ! SIESTA for Windows: there are no symbolic links to put a "./siesta"
++      ! Windows: there are no symbolic links to put a "./siesta"
 +      ! in every folder. Without the SIESTA variable, siesta.exe is looked
 +      ! up in the folder of this program and in PATH.
 +      if ( (envstat > 0) .or. (envstat < -1) ) siesta_bin = "siesta.exe"
@@ -620,7 +652,7 @@
          endif
  
 +#ifdef SIESTA__WINDOWS
-+        ! SIESTA for Windows: "cd dir ; siesta < in > out &" is a Unix shell
++        ! Windows: "cd dir ; siesta < in > out &" is a Unix shell
 +        ! line. Start the process directly instead.
 +        if ( siesta_nodes > 1 ) then
 +          task = trim(adjustl(override_command))//' "'//trim(siesta_bin)//'"'
@@ -656,7 +688,7 @@
  
      ! We just close the pipes.
 +#ifdef SIESTA__WINDOWS
-+    ! SIESTA for Windows: the emulated FIFOs are not files; they disappear
++    ! Windows: the emulated FIFOs are not files; they disappear
 +    ! when both ends are closed.
 +    close( p(ip)%iuc )
 +    close( p(ip)%iuf )
@@ -674,7 +706,7 @@
      fpipe = trim(label)//'.forces'
      qpipe = trim(label)//'.pc'
 +#ifdef SIESTA__WINDOWS
-+    ! SIESTA for Windows: open the named pipes that stand for the FIFOs
++    ! Windows: open the named pipes that stand for the FIFOs
 +    cpipe = fifo_path( cpipe )
 +    fpipe = fifo_path( fpipe )
 +    qpipe = fifo_path( qpipe )
@@ -682,60 +714,6 @@
      open( unit=iuc, file=cpipe, form="formatted", &
            status="old", position="asis")
      open( unit=iuf, file=fpipe, form="formatted", &
---- a/Util/QMMM-driver/Src/siesta_qmmm.F90
-+++ b/Util/QMMM-driver/Src/siesta_qmmm.F90
-@@ -22,6 +22,9 @@
- 
-   !! Modules that come from SIESTA.
-   use alloc               , only : re_alloc, de_alloc
-+#ifdef SIESTA__WINDOWS
-+  use win32_fifo_m        , only : win_path
-+#endif
-   use atomlist            , only : amass, iza
-   use fdf                 , only : fdf_shutdown, fdf_get, fdf_deprecated
-   use files               , only : slabel
-@@ -277,8 +280,16 @@
-           resonance(i)%path=trim(string_path)
- 
-           ! IS THIS A GOOD IDEA??
-+#ifdef SIESTA__WINDOWS
-+          ! SIESTA for Windows: cmd.exe commands instead of mkdir -p / cp
-+          call system( 'if not exist "'//trim(win_path(resonance(i)%path))// &
-+                       '" mkdir "'//trim(win_path(resonance(i)%path))//'"' )
-+          call system( 'copy /y *.psf "'//trim(win_path(resonance(i)%path))// &
-+                       '" >nul' )
-+#else
-           call system( 'mkdir -p '//trim(resonance(i)%path) )
-           call system( 'cp *.psf '//trim(resonance(i)%path) )
-+#endif
-         enddo
-       endif
- 
-@@ -501,11 +512,24 @@
-     ! Launch siesta process
- 
-     if ( num_resonances > 1 )  then
-+#ifdef SIESTA__WINDOWS
-+      ! SIESTA for Windows: write the file directly instead of rm / echo >>
-+      block
-+        integer :: iu_dirs
-+        open( newunit = iu_dirs, file = 'directories', status = 'replace', &
-+              action = 'write' )
-+        do i = 1, num_resonances
-+          write( iu_dirs, '(a)' ) trim(resonance(i)%path)
-+        enddo
-+        close( iu_dirs )
-+      end block
-+#else
-       call system('rm -f directories')
- 
-       do i = 1, num_resonances
-         call system( 'echo '//trim(resonance(i)%path)//' >> directories' )
-       enddo
-+#endif
-     endif
- 
-     ! Write the 'siesta_qmmmslabel.siesta.fdf' file to be read by siesta
 --- a/Util/libsiestaqmmm/siestaqmmm_m.F90
 +++ b/Util/libsiestaqmmm/siestaqmmm_m.F90
 @@ -64,12 +64,30 @@
@@ -743,7 +721,7 @@
      !! Opens pipes and/or sockets used.
      use f90sockets, only : create_socket
 +#ifdef SIESTA__WINDOWS
-+    ! SIESTA for Windows: FIFOs are emulated with named pipes (win32_fifo.c)
++    ! Windows: FIFOs are emulated with named pipes (win32_fifo.c)
 +    use win32_fifo_m, only : fifo_create, fifo_path
 +#endif
      implicit none
@@ -802,7 +780,7 @@
      if ( .not. using_sockets ) call open_communicators( )
  
 +#ifdef SIESTA__WINDOWS
-+    ! SIESTA for Windows: "siesta < in > out &" is a Unix shell line; start
++    ! Windows: "siesta < in > out &" is a Unix shell line; start
 +    ! the process directly. siesta.exe is looked up in the folder of the
 +    ! calling program, the working folder and PATH.
 +    if ( is_serial ) then

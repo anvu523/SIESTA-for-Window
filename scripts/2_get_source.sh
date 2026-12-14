@@ -45,5 +45,5 @@ done
 { echo "$want"; cat "$WORK/.touched.txt"; } > "$STAMP"
 # The source changed: whatever build_all.sh built, tested or packaged before
 # is out of date (both variants).
-rm -f "$STAGES"/build* "$STAGES"/test* "$STAGES"/package* 2>/dev/null || true
+rm -f "$STAGES"/build* "$STAGES"/test* "$STAGES"/package* "$STAGES"/smoke* 2>/dev/null || true
 rm -f "$WORK/.touched.txt" "$WORK/.restore.txt" "$WORK/.members.txt" "$WORK/.extract.txt"

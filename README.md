@@ -1,11 +1,13 @@
 # SIESTA for Windows
 
+[![build](https://github.com/anvu523/SIESTA-for-Window/actions/workflows/build.yml/badge.svg)](https://github.com/anvu523/SIESTA-for-Window/actions/workflows/build.yml)
+
 Patches and build scripts that produce a **native 64-bit Windows build of
 [SIESTA](https://siesta-project.org) 5.4.2**. The result runs directly on
 Windows 10/11: no WSL, no Cygwin and no MSYS2 are needed at run time.
 
 SIESTA officially supports Linux and macOS only. Its source does not build on
-Windows as released; this repository holds the seven patches that fix that,
+Windows as released; this repository holds the nine patches that fix that,
 plus scripts that download the official tarball, patch it, build it with the
 MSYS2 UCRT64 toolchain, run the SIESTA test suite and collect a standalone
 package.
@@ -19,7 +21,8 @@ Two variants can be built from the same patched source:
 | | OpenMP variant (default) | MPI variant (`SIESTA_VARIANT=mpi`) |
 |---|---|---|
 | Parallelism | OpenMP threads | MPI processes (Microsoft MPI) + OpenMP threads |
-| Parallel solvers | threaded LAPACK | ScaLAPACK, ELPA (`Diag.Algorithm elpa`) and ELSI with ELPA, OMM and NTPoly |
+| Parallel solvers | threaded LAPACK | ScaLAPACK, ELPA (`Diag.Algorithm elpa`), ELSI with ELPA, OMM, NTPoly and PEXSI, and SIESTA's own PEXSI interface (`SolutionMethod pexsi`) |
+| NetCDF | NetCDF-4 | NetCDF-4 with parallel (MPI-IO) access, `CDF.MPI T` |
 | Needs at run time | nothing | the free [Microsoft MPI](https://learn.microsoft.com/message-passing-interface/microsoft-mpi) runtime (`mpiexec`) |
 | Package folder | `SIESTA-5.4.2-win64` | `SIESTA-5.4.2-win64-mpi` |
 
@@ -36,13 +39,19 @@ subroutine through pipes (`fsiesta_pipes`, `MD.TypeOfRun forces`) and
 (see patch 0006).
 
 For a single PC the OpenMP variant is the simple choice. The MPI variant pays
-off for larger systems and many k-points, and it is the only one with ELSI/ELPA.
+off for larger systems and many k-points, and it is the only one with
+ELSI/ELPA/PEXSI.
 
 ### Not available
 
-- **PEXSI** (it needs SuperLU_DIST, ParMETIS and a C++ MPI tool chain that is
-  not set up here) and the **GPU** code paths of ELPA.
-- NetCDF **parallel** I/O in the MPI variant (the MSYS2 NetCDF is a serial build).
+- The **GPU** code paths of ELPA. They need the CUDA toolkit, whose Windows
+  libraries are made for the Microsoft compiler and tool chain, not for the
+  MinGW-w64 one used here.
+- An **external ELPA** library (`SIESTA_WITH_ELPA`; ELPA's own build system
+  does not support Windows). The ELPA that comes with ELSI is used instead,
+  both through ELSI and through SIESTA's native `Diag.Algorithm elpa`.
+- **CheSS** (experimental in SIESTA; it needs the BigDFT libraries, which are
+  not available for Windows).
 
 The pipe interfaces start `siesta.exe` directly (it is looked up in the folder
 of the calling program, the working folder and `PATH`) instead of through a
@@ -88,7 +97,7 @@ waiting processes busy, so oversubscribing makes a run much slower.
    The MPI variant needs the Microsoft MPI runtime first (administrator
    rights, once): `winget install -e --id Microsoft.msmpi`.
 
-The script runs five stages and leaves a checkpoint after each one, so running
+The script runs up to seven stages and leaves a checkpoint after each one, so running
 it again resumes after the last finished stage (`CLEAN=1` starts over). Both
 variants share one source tree and have separate build folders. After a
 `git pull`, run it again: changed patches are re-applied and only what changed
@@ -96,15 +105,21 @@ is recompiled.
 
 | Stage | Script | What it does |
 |---|---|---|
-| setup | `scripts/1_setup_msys2.sh` | installs gfortran, CMake, Ninja and the libraries with `pacman` (MPI variant: also the MS-MPI SDK and ScaLAPACK) |
+| setup | `scripts/1_setup_msys2.sh` | installs gfortran, CMake, Ninja and the libraries with `pacman` (MPI variant: also the MS-MPI SDK, ScaLAPACK, flex and bison) |
 | source | `scripts/2_get_source.sh` | downloads `siesta-5.4.2.tar.gz` from the SIESTA GitLab, checks its SHA-256, unpacks it and applies `patches/` |
-| build | `scripts/3_build.sh` | configures with CMake and compiles. flook, Wannier90 and (MPI variant) ELSI are fetched by SIESTA's own build system; `scripts/fix_fetched_sources.sh` then fixes the few fetched files that do not compile on Windows |
+| deps | `scripts/2b_netcdf_parallel.sh` | MPI variant only: downloads HDF5, NetCDF-C and NetCDF-Fortran (SHA-256 checked) and builds them with parallel I/O as static libraries, because the MSYS2 packages are serial builds |
+| build | `scripts/3_build.sh` | configures with CMake and compiles. flook, Wannier90 and (MPI variant) ELSI with its copies of ELPA, PEXSI, SuperLU_DIST and PT-SCOTCH are fetched by SIESTA's own build system; `scripts/fix_fetched_sources.sh` then fixes the few fetched files that do not compile on Windows |
 | test | `scripts/4_test.sh` | runs the SIESTA test suite with per-test and whole-run time limits |
 | package | `scripts/5_package.sh` | copies the executables and every DLL they need into `dist/SIESTA-5.4.2-win64` (or `-win64-mpi`) |
+| smoke | `scripts/6_smoke_test.sh` | runs the finished package without MSYS2 on the `PATH` and compares a few total energies (and, for the MPI variant, a NetCDF file written in parallel) with known values |
 
 Everything is built in `~/siesta-build` (override with `SIESTA_WORK`). Useful
 variables: `JOBS` (parallel compile jobs), `SIESTA_MARCH` (`native` to tune for
-your own CPU, `x86-64-v3` to require AVX2), `SKIP_TESTS=1`.
+your own CPU, `x86-64-v3` to require AVX2), `SKIP_TESTS=1`, `SIESTA_SRC` (use
+an existing SIESTA source tree, e.g. a git checkout, instead of the tarball).
+
+The same stages run on GitHub Actions for both variants on every push
+(`.github/workflows/build.yml`); the packages are kept as workflow artifacts.
 
 ## The patches
 
@@ -120,8 +135,10 @@ your own CPU, `x86-64-v3` to require AVX2), `SKIP_TESTS=1`.
 | `0005-flook-lua-generic-platform` | the flook build asks for `libdl` and `libreadline` and uses Lua's `linux` platform | build Lua with the `generic` platform, skip `dl`/`readline` on Windows |
 | `0006-fifo-emulation-pipes-and-qmmm` | the QM/MM driver, the "pipes" siesta-as-subroutine interface and `libsiestaqmmm` talk through FIFOs made with `mkfifo` and start SIESTA with a Unix shell line (`cd dir ; siesta < in > out &`) | `win32_fifo.c`: each FIFO becomes a Windows named pipe with two ends and a small relay thread, so both programs keep using plain Fortran `OPEN`/`READ`/`WRITE`; SIESTA is started with `CreateProcess` |
 | `0007-posix-compat-header` | the ELPA sources inside ELSI use `lfind()` with the POSIX signature and `sysconf(_SC_PAGESIZE)` | a small header, force-included into C files on Windows only |
+| `0008-portable-shell-commands` | `mkdir -p`, `cp`, `cat >>`, `rm -f` and `echo >>` are run through `system()`, which is `cmd.exe` on Windows (TBtrans `TBT.Directory`, siesta-as-subroutine over MPI, the QM/MM driver, `Util/JobList`); `ifconfig \| awk` is used to find the local IP address | procedures `mkdir_p`, `copy_files`, `append_file` and `remove_file` in module `posix_calls`, which pick the right command at run time; the IP address comes from Winsock |
+| `0009-ncdf-negative-mpi-communicator` | not specific to Windows: SIESTA's NetCDF wrapper treats a negative MPI communicator handle as "no communicator". MPICH-type libraries, Microsoft MPI included, give negative handles to duplicated communicators, so with `CDF.MPI T` only the first process wrote its part of the real-space grids, without any error | compare with the "no communicator" value instead of testing the sign |
 
-Three files that SIESTA's build system downloads (so they cannot be part of
+A few files that SIESTA's build system downloads (so they cannot be part of
 `patches/`) are fixed by `scripts/fix_fetched_sources.sh`, MPI variant only:
 
 | File | Problem | Fix |
@@ -129,18 +146,25 @@ Three files that SIESTA's build system downloads (so they cannot be part of
 | NTPoly `TripletModule.f90`, `PSMatrixModule.f90` | `MPI_Type_extent` (MPI-1) is called with a default integer; Microsoft MPI declares that argument as `INTEGER(MPI_ADDRESS_KIND)` | use `MPI_Type_get_extent` |
 | ELSI `elsi_rw.f90`, `elsi_pexsi.f90` | 64-bit counters are passed as the `count` argument of MPI calls, which the explicit interfaces of the Microsoft MPI module reject | convert with `int()` |
 | ELPA `aligned_mem.f90` | `posix_memalign()` + `free()` do not exist on Windows | `_aligned_malloc()` + `_aligned_free()` |
+| PEXSI `environment.hpp` | includes `execinfo.h` (glibc stack traces) and uses `srand48()` / `drand48()` | no stack trace on Windows; the two functions are supplied (same generator, same numbers as glibc) |
+| PT-SCOTCH `common_file_compress.c`, `common_file_decompress.c` | `sys/wait.h`, `pipe()`, `fork()`, `waitpid()` for reading and writing compressed graph files | `_pipe()`; compressed files, which PEXSI does not use, are refused |
 
-All changes are guarded so that they only take effect on Windows; patch 0004 is
-equivalent to the original code on every platform.
+All changes are guarded so that they only take effect on Windows, with three
+exceptions: patch 0004 is equivalent to the original code on every platform,
+patch 0008 keeps the original shell commands when not on Windows, and patch
+0009 fixes a problem that other platforms have too.
 
 ## Verification
 
-Both variants pass SIESTA's own test suite (OpenMP: 690 of 695 steps, MPI: 759
-of 764) except for the same five verification steps, whose reference runs stop
+Both variants pass SIESTA's own test suite (OpenMP: 690 of 695 steps, MPI: 775
+of 781) except for the same five verification steps, whose reference runs stop
 before SCF convergence; those were cross-checked against the Linux
 (conda-forge) build after full convergence and agree to about 0.0001 eV. The
-suite includes the QM/MM driver tests and, for the MPI variant, the ScaLAPACK,
-ELPA and ELSI solver tests. Details: [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md).
+sixth step of the MPI variant is the native PEXSI test, whose input stops after
+one SCF step while its reference file holds three; with three steps the run
+reproduces the reference. The suite includes the QM/MM driver tests and, for
+the MPI variant, the ScaLAPACK, ELPA, ELSI and PEXSI solver tests. Details:
+[docs/TEST_RESULTS.md](docs/TEST_RESULTS.md).
 `scripts/converged_check.sh` repeats the cross-check;
 `tests/known_deviations.txt` lists the affected tests.
 

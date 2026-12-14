@@ -32,9 +32,8 @@ calling program, the working folder and PATH.
 
 Not available in this build
 ---------------------------
-- MPI (and therefore ScaLAPACK, ELPA, ELSI). Use OpenMP threads, or the
+- MPI (and therefore ScaLAPACK, ELPA, ELSI, PEXSI). Use OpenMP threads, or the
   separate MPI package (SIESTA-5.4.2-win64-mpi).
-- PEXSI.
 
 The first run after unpacking can be slow while Windows Defender scans the
 new .exe and .dll files.

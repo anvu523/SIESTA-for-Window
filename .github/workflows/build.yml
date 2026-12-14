@@ -1,0 +1,98 @@
+# Build both variants from scratch on a clean Windows machine, run SIESTA's
+# test suite and keep the standalone packages as artifacts.
+name: build
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
+  pull_request:
+    paths-ignore: ['**.md', 'docs/**']
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.variant }}
+    runs-on: windows-2022
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [omp, mpi]
+    env:
+      SIESTA_VARIANT: ${{ matrix.variant }}
+      # The runners have 4 logical CPUs. Microsoft MPI processes spin while
+      # they wait, so the MPI tests (4 processes each, like the reference
+      # results in docs/TEST_RESULTS.md) run one at a time.
+      JOBS: 4
+      TEST_JOBS: ${{ matrix.variant == 'mpi' && '1' || '4' }}
+      MPI_TEST_PROCS: 4
+      TEST_TIMEOUT: 1500
+      RUN_TIMEOUT: 12000
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Check out with LF line endings
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+
+      - name: Install Microsoft MPI
+        if: matrix.variant == 'mpi'
+        uses: mpi4py/setup-mpi@v1
+        with:
+          mpi: msmpi
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+
+      - name: Toolchain and libraries
+        run: bash scripts/1_setup_msys2.sh
+
+      - name: SIESTA source and patches
+        run: bash scripts/2_get_source.sh
+
+      - name: Parallel NetCDF (HDF5, netCDF-C, netCDF-Fortran)
+        if: matrix.variant == 'mpi'
+        run: bash scripts/2b_netcdf_parallel.sh
+
+      - name: Build
+        run: bash scripts/3_build.sh
+
+      - name: Test suite
+        run: bash scripts/4_test.sh
+
+      - name: Package
+        run: bash scripts/5_package.sh
+
+      - name: Smoke test of the package without MSYS2
+        run: bash scripts/6_smoke_test.sh
+
+      - name: Collect logs
+        if: always()
+        run: |
+          source scripts/env.sh
+          mkdir -p ci-logs
+          cp "$BLD"/ctest_summary.txt "$BLD"/ctest_checkpoint.txt "$BLD"/ctest_pass_*.log \
+             "$BLD"/ctest_failed.txt "$WORK"/deps-*.log ci-logs/ 2>/dev/null || true
+          cp "$BLD"/CMakeFiles/CMakeConfigureLog.yaml ci-logs/ 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-${{ matrix.variant }}
+          path: ci-logs
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SIESTA-win64-${{ matrix.variant }}
+          path: dist/SIESTA-*
+          retention-days: 30

@@ -4,7 +4,7 @@
  
  macro(flook_add_dependencies)
  
-+  # SIESTA for Windows: Lua is built with PLATFORM=generic (plain ANSI C),
++  # Windows: Lua is built with PLATFORM=generic (plain ANSI C),
 +  # which needs neither libdl nor libreadline (absent on Windows).
 +  if(WIN32)
 +    return()
@@ -27,7 +27,7 @@
  if("${CMAKE_SYSTEM_NAME}" STREQUAL "Darwin")
    set(FLOOK_PLATFORM "macosx")
 +elseif(WIN32)
-+  # SIESTA for Windows: Lua's "mingw" target builds lua53.dll instead of
++  # Windows: Lua's "mingw" target builds lua53.dll instead of
 +  # liblua.a; "generic" gives the static library that libflookall.a needs.
 +  set(FLOOK_PLATFORM "generic")
  else()

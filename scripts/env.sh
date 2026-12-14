@@ -17,9 +17,10 @@ esac
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 WORK=${SIESTA_WORK:-$HOME/siesta-build}          # everything is built here
-SRC=$WORK/siesta-$SIESTA_VERSION                 # patched source tree (shared by both variants)
+SRC=${SIESTA_SRC:-$WORK/siesta-$SIESTA_VERSION}  # patched source tree (shared by both variants)
 BLD=$SRC/_build$VSUFFIX                          # CMake build directory
 PREFIX=$WORK/install$VSUFFIX                     # cmake --install target
+DEPS=${SIESTA_DEPS:-$WORK/deps$VSUFFIX}          # libraries built by 2b_netcdf_parallel.sh (MPI variant)
 DIST=${SIESTA_DIST:-$REPO/dist/SIESTA-$SIESTA_VERSION-win64$VSUFFIX}   # standalone package
 JOBS=${JOBS:-$(nproc)}
 

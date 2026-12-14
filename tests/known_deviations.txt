@@ -10,3 +10,10 @@ siesta-02.SpinPolarization-fe_noncol_kp_omp1[verify]
 siesta-02.SpinPolarization-fe_noncol_sp_omp1[verify]
 siesta-03.SpinOrbit-FePt-X-X_omp1[verify]
 siesta-04.SCFMixing-chargemix_omp1[verify]
+
+# MPI variant only. The input of this test sets "MaxSCFIterations 1", but the
+# reference file in the SIESTA tarball was produced with three SCF iterations,
+# so the final energies cannot match. Run with three iterations, this build
+# reproduces all three steps of the reference to 0.00003 eV
+# (docs/TEST_RESULTS.md).
+siesta-12.Solvers-si-qdot-pexsi-native_omp1[verify]

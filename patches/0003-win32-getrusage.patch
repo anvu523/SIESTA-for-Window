@@ -1,7 +1,7 @@
 --- /dev/null
 +++ b/Src/win32_getrusage.c
 @@ -0,0 +1,44 @@
-+/* SIESTA for Windows: getrusage() for module m_rusage (rusage.f90).
++/* Windows: getrusage() for module m_rusage (rusage.f90).
 +   Windows has no getrusage(); this version uses GetProcessTimes and
 +   GetProcessMemoryInfo. The struct layout matches the BIND(C) types in
 +   rusage.f90 (every field is a C long). Only compiled on Windows. */

@@ -1,0 +1,97 @@
+--- a/Src/easy-ncdf/netcdf_ncdf.F90
++++ b/Src/easy-ncdf/netcdf_ncdf.F90
+@@ -91,6 +91,11 @@
+   logical, save :: IONode = .false.
+ #endif /* NCDF_PARALLEL */
+   private :: IONode
++  ! Value of hNCDF%comm when no communicator is attached to the file.
++  ! The sign of a handle cannot be used for this: MPICH and the MPI
++  ! libraries derived from it (Intel MPI, MVAPICH, MS-MPI, ...) use
++  ! negative integers for the communicators a program creates itself.
++  integer, private, parameter :: NO_COMM = -1
+   ! Local routines
+   private :: ncdf_def_var_generic
+   private :: cat_char_ncdf
+@@ -117,7 +122,7 @@
+      ! the group of the netCDF-file (i.e. a file within a file)
+      character(len=NF90_MAX_NAME) :: grp = " "
+      ! The communicator describing the parallel activity
+-     integer :: comm = - 1
++     integer :: comm = NO_COMM
+      ! Default compression level
+      integer :: comp_lvl = 0
+   end type hNCDF
+@@ -296,7 +301,7 @@
+     this%mode = 0
+     this%name = " "
+     this%grp = " "
+-    this%comm = -1
++    this%comm = NO_COMM
+     this%comp_lvl = 0
+   end subroutine h_reset
+   subroutine ncdf_init(this,name,mode,parallel,comm,overwrite,compress_lvl)
+@@ -315,7 +320,7 @@
+     exist = .false.
+     if ( present(mode) ) exist = .true.
+     if ( present(comm) ) then
+-      if ( comm >= 0 ) exist = .true.
++      if ( comm /= NO_COMM ) exist = .true.
+     end if
+     if ( present(parallel) ) then
+       if ( parallel ) exist = .false.
+@@ -335,7 +340,7 @@
+       if ( parallel ) exist = .true.
+     end if
+     if ( present(comm) ) then
+-      if ( comm >= 0 ) exist = .false.
++      if ( comm /= NO_COMM ) exist = .false.
+     end if
+     if ( exist ) then
+       this%parallel = parallel
+@@ -346,8 +351,8 @@
+       this%mode = ior(this%mode, NF90_SHARE)
+     end if
+     if ( present(comm) ) then
+-      if ( comm < 0 ) then
+-        ! If the communicator is negative we
++      if ( comm == NO_COMM ) then
++        ! Without a communicator we
+         ! must assume that it is not parallel
+         this%comm = comm
+ #ifdef NCDF_PARALLEL
+@@ -407,7 +412,7 @@
+       call ncdf_die("File: "//this//" already exists! "//&
+           "Please delete the file (or request overwriting).")
+     end if
+-    if ( this%parallel .and. this%comm >= 0 ) then
++    if ( this%parallel .and. this%comm /= NO_COMM ) then
+ #ifndef NCDF_PARALLEL
+       call ncdf_err(-100,"Not compiled with communicater parallel")
+ #else /* NCDF_PARALLEL */
+@@ -459,7 +464,7 @@
+     if ( .not. present(mode) ) then
+       this%mode = IOR(this%mode,NF90_NOWRITE)
+     end if
+-    if ( this%parallel .and. this%comm >= 0 ) then
++    if ( this%parallel .and. this%comm /= NO_COMM ) then
+ #ifndef NCDF_PARALLEL
+       call ncdf_err(-100,"Code not compiled with NCDF_PARALLEL")
+ #else /* NCDF_PARALLEL */
+@@ -1094,7 +1099,7 @@
+     lshuffle = .true.
+     if ( present(shuffle) ) lshuffle = shuffle
+     ! Compression for parallel access is not allowed
+-    if ( this%comm > 0 ) loc_compress_lvl = 0
++    if ( this%comm /= NO_COMM ) loc_compress_lvl = 0
+     if ( loc_compress_lvl > 0 ) then
+       iret = nf90_def_var(this%id, name, type, ldims, id, &
+           shuffle=lshuffle,deflate_level=loc_compress_lvl)
+@@ -2991,7 +2996,7 @@
+     Node = 0
+     Nodes = 1
+ #ifdef NCDF_PARALLEL
+-    if ( this%comm >= 0 ) then
++    if ( this%comm /= NO_COMM ) then
+       call MPI_Comm_rank(this%comm,Node,MPIerror)
+       call MPI_Comm_size(this%comm,Nodes,MPIerror)
+     end if

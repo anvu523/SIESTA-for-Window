@@ -2,7 +2,7 @@
 +++ b/Src/win32_posix_compat.h
 @@ -0,0 +1,27 @@
 +/*
-+ * SIESTA for Windows: small POSIX compatibility shims for the C sources of
++ * Windows: small POSIX compatibility shims for the C sources of
 + * bundled third-party libraries (the ELPA copy inside ELSI). The top-level
 + * CMakeLists.txt force-includes this header in every C file on Windows.
 + */
