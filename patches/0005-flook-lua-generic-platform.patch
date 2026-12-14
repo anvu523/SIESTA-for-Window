@@ -1,0 +1,35 @@
+--- a/External/Lua-Engine/CMakeLists.txt
++++ b/External/Lua-Engine/CMakeLists.txt
+@@ -31,6 +31,12 @@
+ 
+ macro(flook_add_dependencies)
+ 
++  # SIESTA for Windows: Lua is built with PLATFORM=generic (plain ANSI C),
++  # which needs neither libdl nor libreadline (absent on Windows).
++  if(WIN32)
++    return()
++  endif()
++
+   # TODO try if dl should be searched for by the libraries
+   # this is very hard since we should do all combinations (likely)
+   # dl is not a particularly good search name (user-names, etc are likely to
+@@ -110,7 +116,7 @@
+   add_library(flook::flook INTERFACE IMPORTED GLOBAL)
+   # We know we have not added dl library
+   target_link_libraries(flook::flook
+-    INTERFACE "${FLOOK_LINK_LIBRARIES}" "dl")
++    INTERFACE "${FLOOK_LINK_LIBRARIES}" $<$<NOT:$<PLATFORM_ID:Windows>>:dl>)
+   target_include_directories(flook::flook
+     INTERFACE "${FLOOK_INCLUDE_DIRS}")
+ 
+@@ -139,6 +145,10 @@
+ 
+ if("${CMAKE_SYSTEM_NAME}" STREQUAL "Darwin")
+   set(FLOOK_PLATFORM "macosx")
++elseif(WIN32)
++  # SIESTA for Windows: Lua's "mingw" target builds lua53.dll instead of
++  # liblua.a; "generic" gives the static library that libflookall.a needs.
++  set(FLOOK_PLATFORM "generic")
+ else()
+   set(FLOOK_PLATFORM "linux")
+ endif()

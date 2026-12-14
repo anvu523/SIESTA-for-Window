@@ -1,0 +1,86 @@
+--- a/Src/sockets.c
++++ b/Src/sockets.c
+@@ -36,13 +36,44 @@
+ 
+ #include <stdio.h>
+ #include <stdlib.h>
+-#include <unistd.h>
+ #include <string.h>
++#ifdef _WIN32
++/* SIESTA for Windows: Winsock2 instead of POSIX sockets.
++   AF_UNIX is supported since Windows 10 1803 (afunix.h). */
++#include <winsock2.h>
++#include <ws2tcpip.h>
++#include <afunix.h>
++static void siesta_net_init(void)
++{
++   static int done = 0;
++   if (!done) {
++      WSADATA wsa;
++      if (WSAStartup(MAKEWORD(2,2), &wsa) != 0) { fprintf(stderr, "WSAStartup failed\n"); exit(-1); }
++      done = 1;
++   }
++}
++static void siesta_unix_path(char *dst, size_t n, const char *host)
++{
++   char tmp[MAX_PATH];
++   DWORD k = GetTempPathA(MAX_PATH, tmp);
++   if (k == 0 || k >= MAX_PATH) strcpy(tmp, ".\\");
++   snprintf(dst, n, "%sipi_%s", tmp, host);
++}
++#define SIESTA_NET_INIT() siesta_net_init()
++#define SIESTA_UNIX_PATH(p, h) siesta_unix_path((p), sizeof(p), (h))
++#define read(s, b, l)  recv((SOCKET)(s), (b), (l), 0)
++#define write(s, b, l) send((SOCKET)(s), (b), (l), 0)
++#define close(s)       closesocket((SOCKET)(s))
++#else
++#include <unistd.h>
+ #include <sys/types.h>
+ #include <sys/socket.h>
+ #include <netinet/in.h>
+ #include <sys/un.h>
+ #include <netdb.h>
++#define SIESTA_NET_INIT() ((void)0)
++#define SIESTA_UNIX_PATH(p, h) do { strcpy((p), "/tmp/ipi_"); strcpy((p)+9, (h)); } while (0)
++#endif
+ 
+ void open_socket(int *psockfd, int* inet, int* port, const char* host)
+ /* Opens a socket.
+@@ -63,6 +94,8 @@
+ {
+    int sockfd, ai_err;
+ 
++   SIESTA_NET_INIT();
++
+    if (*inet>0)
+    {  // creates an internet socket
+       
+@@ -95,8 +128,7 @@
+       // fills up details of the socket addres
+       memset(&serv_addr, 0, sizeof(serv_addr));
+       serv_addr.sun_family = AF_UNIX;
+-      strcpy(serv_addr.sun_path, "/tmp/ipi_");
+-      strcpy(serv_addr.sun_path+9, host);
++      SIESTA_UNIX_PATH(serv_addr.sun_path, host);
+       // creates a unix socket
+   
+       // creates the socket
+@@ -129,6 +161,8 @@
+ {
+    int sockfd, srvsockfd, ai_err;
+ 
++   SIESTA_NET_INIT();
++
+    if (*inet>0)
+    {  // creates an internet socket
+       
+@@ -175,8 +209,7 @@
+       // fills up details of the socket addres
+       memset(&serv_addr, 0, sizeof(serv_addr));
+       serv_addr.sun_family = AF_UNIX;
+-      strcpy(serv_addr.sun_path, "/tmp/ipi_");
+-      strcpy(serv_addr.sun_path+9, host);
++      SIESTA_UNIX_PATH(serv_addr.sun_path, host);
+       // binds the socket to the descriptor
+           bind(srvsockfd, (struct sockaddr *)&serv_addr, sizeof(serv_addr));
+           if (srvsockfd < 0) 

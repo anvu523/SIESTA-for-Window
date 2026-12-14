@@ -1,0 +1,12 @@
+# Tests whose verification step is expected to fail (see docs/TEST_RESULTS.md).
+# Their inputs stop after 15-20 SCF iterations without converging, so the final
+# numbers depend on rounding. The official Linux build deviates from the
+# reference files in the same way. scripts/converged_check.sh compares them
+# properly, after full SCF convergence.
+siesta-02.SpinPolarization-fe_spin_omp1[verify]
+siesta-02.SpinPolarization-fe_spin_directphi_omp1[verify]
+siesta-02.SpinPolarization-fe_noncol_gga_omp1[verify]
+siesta-02.SpinPolarization-fe_noncol_kp_omp1[verify]
+siesta-02.SpinPolarization-fe_noncol_sp_omp1[verify]
+siesta-03.SpinOrbit-FePt-X-X_omp1[verify]
+siesta-04.SCFMixing-chargemix_omp1[verify]

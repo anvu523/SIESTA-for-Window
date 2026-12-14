@@ -1,0 +1,38 @@
+--- a/Src/kpoint_t.F90
++++ b/Src/kpoint_t.F90
+@@ -175,6 +175,13 @@
+     real(dp) :: cutoff
+     integer :: i, nvals
+     logical :: spiral
++    ! SIESTA for Windows: gfortran (MinGW) emits an external reference to
++    ! `process_k_cell_` when an internal procedure calls the host's optional
++    ! dummy procedure. Call it through a local procedure pointer instead.
++    procedure(my_sub), pointer :: pkc
++
++    pkc => null()
++    if ( present(process_k_cell) ) pkc => process_k_cell
+ 
+     ! If this already has k-points associated we continue
+     if ( this%N > 0 ) return
+@@ -299,8 +306,8 @@
+     subroutine setup_mp()
+       use m_find_kgrid, only: find_kgrid
+ 
+-      if ( present(process_k_cell) ) then
+-        call process_k_cell(this%k_cell, this%k_displ)
++      if ( associated(pkc) ) then
++        call pkc(this%k_cell, this%k_displ)
+       end if
+ 
+       ! Find the grid
+@@ -343,8 +350,8 @@
+ 
+       end if
+ 
+-      if ( present(process_k_cell) ) then
+-        call process_k_cell(this%k_cell, this%k_displ)
++      if ( associated(pkc) ) then
++        call pkc(this%k_cell, this%k_displ)
+       end if
+ 
+       ! Find the grid

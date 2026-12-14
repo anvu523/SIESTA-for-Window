@@ -1,0 +1,33 @@
+--- a/Src/qmmm/qmmm_interface.F90
++++ b/Src/qmmm/qmmm_interface.F90
+@@ -175,6 +175,12 @@
+       QMMM_comm%ctyp = 2
+     else if  ( leqi( inp_str, 'pipe' ) .or. leqi( inp_str, 'pipes' ) ) then
+       QMMM_comm%ctyp = 1
++#ifdef SIESTA__WINDOWS
++      ! SIESTA for Windows: POSIX FIFOs (mkfifo) do not exist on Windows.
++      ! Stop with a clear message instead of waiting forever on the pipe.
++      call die( 'QMMM.Driver.Type pipe is not available on Windows '// &
++                '(no POSIX FIFOs). Use QMMM.Driver.Type socket.' )
++#endif
+     endif
+ 
+     select case ( QMMM_comm%ctyp )
+--- a/Util/QMMM-driver/Src/qmmm_fsiesta.F90
++++ b/Util/QMMM-driver/Src/qmmm_fsiesta.F90
+@@ -97,6 +97,15 @@
+     character(len=120) :: task
+     integer            :: resonance_id
+ 
++#ifdef SIESTA__WINDOWS
++    ! SIESTA for Windows: this driver talks to siesta through POSIX FIFOs
++    ! (mkfifo), which do not exist on Windows. Stop instead of hanging.
++    write(*,'(a)') 'siesta_qmmm: ERROR: the QM/MM driver needs POSIX named '// &
++                   'pipes (mkfifo) and cannot run on native Windows.'
++    write(*,'(a)') 'siesta_qmmm: run it under WSL/Linux instead.'
++    stop 1
++#endif
++
+     do resonance_id = 1, num_resonances
+       ! Check that pipe does not exist already
+       if ( idx(trim(resonance(resonance_id)%path)//label ) /= 0) &

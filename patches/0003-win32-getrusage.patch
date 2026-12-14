@@ -1,0 +1,47 @@
+--- /dev/null
++++ b/Src/win32_getrusage.c
+@@ -0,0 +1,44 @@
++/* SIESTA for Windows: getrusage() for module m_rusage (rusage.f90).
++   Windows has no getrusage(); this version uses GetProcessTimes and
++   GetProcessMemoryInfo. The struct layout matches the BIND(C) types in
++   rusage.f90 (every field is a C long). Only compiled on Windows. */
++#ifdef _WIN32
++#include <windows.h>
++#include <psapi.h>
++#include <string.h>
++
++struct siesta_timeval { long tv_sec, tv_usec; };
++struct siesta_rusage {
++  struct siesta_timeval ru_utime, ru_stime;
++  long ru_maxrss, ru_ixrss, ru_idrss, ru_isrss, ru_minflt, ru_majflt,
++       ru_nswap, ru_inblock, ru_oublock, ru_msgsnd, ru_msgrcv,
++       ru_nsignals, ru_nvcsw, ru_nivcsw;
++};
++
++static void filetime_to_tv(const FILETIME *ft, struct siesta_timeval *tv)
++{
++  ULARGE_INTEGER u;
++  unsigned long long us;
++  u.LowPart = ft->dwLowDateTime;
++  u.HighPart = ft->dwHighDateTime;
++  us = u.QuadPart / 10ULL;            /* 100 ns -> microseconds */
++  tv->tv_sec = (long)(us / 1000000ULL);
++  tv->tv_usec = (long)(us % 1000000ULL);
++}
++
++int getrusage(int who, struct siesta_rusage *r)
++{
++  FILETIME t_create, t_exit, t_kernel, t_user;
++  PROCESS_MEMORY_COUNTERS pmc;
++  (void)who;
++  if (r == NULL) return -1;
++  memset(r, 0, sizeof(*r));
++  if (GetProcessTimes(GetCurrentProcess(), &t_create, &t_exit, &t_kernel, &t_user)) {
++    filetime_to_tv(&t_user, &r->ru_utime);
++    filetime_to_tv(&t_kernel, &r->ru_stime);
++  }
++  if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc)))
++    r->ru_maxrss = (long)(pmc.PeakWorkingSetSize / 1024);   /* kB, as on Linux */
++  return 0;
++}
++#endif
