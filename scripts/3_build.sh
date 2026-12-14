@@ -77,7 +77,7 @@ cmake ${FRESH:+--fresh} -S . -B "$BLD" -G Ninja \
   -DLAPACK_LIBRARY_DIR=/ucrt64/lib \
   ${EXTRA_CMAKE_ARGS:-}
 # Sources downloaded by the configure step that need a fix on Windows
-bash "$(dirname "$0")/fix_fetched_sources.sh" "$BLD"
+bash "$REPO/scripts/fix_fetched_sources.sh" "$BLD"
 timeout "${BUILD_TIMEOUT:-5400}" cmake --build "$BLD" -j "$JOBS"
 cmake --install "$BLD" > "$WORK/install$VSUFFIX.log"
 echo ">>> Installed $(ls "$PREFIX"/bin/*.exe | wc -l) executables into $PREFIX/bin"
