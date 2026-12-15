@@ -114,7 +114,7 @@ is recompiled.
 | build | `scripts/3_build.sh` | configures with CMake and compiles. flook, Wannier90 and (MPI variant) ELSI with its copies of ELPA, PEXSI, SuperLU_DIST and PT-SCOTCH are fetched by SIESTA's own build system; `scripts/fix_fetched_sources.sh` then fixes the few fetched files that do not compile on Windows |
 | test | `scripts/4_test.sh` | runs the SIESTA test suite with per-test and whole-run time limits |
 | package | `scripts/5_package.sh` | copies the executables and every DLL they need into `dist/SIESTA-5.4.2-win64` (or `-win64-mpi`) |
-| smoke | `scripts/6_smoke_test.sh` | runs the finished package without MSYS2 on the `PATH` and compares a few total energies (and, for the MPI variant, a NetCDF file written in parallel) with known values |
+| smoke | `scripts/6_smoke_test.sh` | runs the finished package without MSYS2 on the `PATH` and compares a few total energies (and, for the MPI variant, a NetCDF file written in parallel) with known values; starts every program in `bin` once to catch missing DLLs, and checks the output of `xv2xsf`, `grid2cube` and `rho2xsf` |
 
 Everything is built in `~/siesta-build` (override with `SIESTA_WORK`). Useful
 variables: `JOBS` (parallel compile jobs), `SIESTA_MARCH` (`native` to tune for

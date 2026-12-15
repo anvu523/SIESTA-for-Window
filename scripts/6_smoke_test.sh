@@ -62,4 +62,92 @@ if [ "$SIESTA_VARIANT" = mpi ]; then
     echo "   FAIL  h2o.nc written in parallel differs from the serially written file"; bad=1
   fi
 fi
+# ---------------------------------------------------------------------------
+# The other programs of the package.
+TO=/usr/bin/timeout   # (full path: PATH below does not contain MSYS2)
+# (TEMP and TMP: Windows always sets them; some programs keep scratch files there)
+mkdir -p "$RUN/tmp"; TMPW=$(cygpath -w "$RUN/tmp")
+clean() { env -i SYSTEMROOT="$SYSTEMROOT" PATH="$CLEAN" TEMP="$TMPW" TMP="$TMPW" OMP_NUM_THREADS=1 "$@"; }
+near() { awk -v a="${1:-x}" -v b="$2" -v t="$3" 'BEGIN { d = a - b; if (d < 0) d = -d; exit !(a == a + 0 && d < t) }'; }
+
+# 1. Every program must start. Each one is run once in an empty folder with
+#    nothing on its standard input; most of them then stop with a message of
+#    their own, which is fine, and one that is still running after 20 s (a
+#    socket server waiting for its client) has started too and is stopped. A
+#    program whose DLLs are not all in the package does not get that far:
+#    Windows refuses to load it.
+S=$RUN/start; mkdir -p "$S"; n=0; broken=""; waiting=""
+for exe in "$DIST"/bin/*.exe; do
+  name=$(basename "$exe" .exe); n=$((n+1)); mkdir -p "$S/$name"
+  ( cd "$S/$name" && clean $TO -k 5 20 "$exe" < /dev/null > out.txt 2> err.txt )
+  rc=$?
+  if grep -q 'error while loading shared libraries' "$S/$name/err.txt"; then
+    broken="$broken $name(DLL-missing)"
+  elif [ $rc -eq 127 ] && [ ! -s "$S/$name/out.txt" ] && [ ! -s "$S/$name/err.txt" ]; then
+    broken="$broken $name(did-not-start)"
+  elif [ $rc -eq 124 ] || [ $rc -eq 137 ]; then
+    waiting="$waiting $name"
+  fi
+done
+if [ $n -gt 0 ] && [ -z "$broken" ]; then
+  echo "   ok    all $n programs in bin start${waiting:+ (stopped after 20 s:$waiting)}"
+else
+  echo "   FAIL  of $n programs in bin, these do not start:$broken; see $S"; bad=1
+fi
+
+# 2. Converters for viewing results (VESTA, XCrySDen, ...), fed with the
+#    structure (h2o.XV) and charge density (h2o.RHO) of one more water run.
+#    The answers on standard input are what a user would type at the prompts.
+run h2o-rho h2o.fdf -466.103391 'SaveRho T'
+T=$RUN/tools; mkdir -p "$T"
+cp "$RUN/h2o-rho/h2o.XV" "$RUN/h2o-rho/h2o.RHO" "$T/" ||
+  { echo "   FAIL  the h2o-rho run left no h2o.XV or h2o.RHO"; bad=1; }
+conv() {  # conv <program> <answers>
+  printf '%b' "$2" | ( cd "$T" && clean $TO -k 5 120 "$DIST/bin/$1.exe" > "$1.log" 2>&1 )
+}
+
+#    xv2xsf: structure. The cell (8 Ang) and the first H atom must come back.
+conv xv2xsf 'h2o\n'
+if [ -s "$T/h2o.XSF" ] && awk '
+     /PRIMVEC/   { getline; a = $1 }
+     /PRIMCOORD/ { getline; n = $1; getline; getline; x = $2; y = $3 }
+     END { exit !(n == 3 && a > 7.9999 && a < 8.0001 && x > 0.7569 && x < 0.7571 && y > 0.5859 && y < 0.5861) }
+     ' "$T/h2o.XSF"; then
+  echo "   ok    xv2xsf: cell and atom positions of h2o.XV are in the XSF file"
+else
+  echo "   FAIL  xv2xsf: h2o.XSF is missing or does not hold the structure; see $T/xv2xsf.log"; bad=1
+fi
+mv -f "$T/h2o.XSF" "$T/h2o.structure.xsf" 2>/dev/null   # (rho2xsf writes the same name)
+
+#    grid2cube and rho2xsf: charge density. Summed over the cell it must give
+#    the 8 valence electrons of the water molecule.
+conv grid2cube 'h2o\nrho\n0.0 0.0 0.0\n1\nunformatted\n'
+q=$(awk '
+  NR == 3 { nat = $1 }  NR == 4 { v = $2 }  NR == 5 { v *= $3 }  NR == 6 { v *= $4 }
+  NR > 6 + nat { for (i = 1; i <= NF; i++) s += $i }
+  END { printf "%.4f", s * v }' "$T/h2o.RHO.cube" 2>/dev/null)
+if near "$q" 8 0.002; then
+  echo "   ok    grid2cube: density in the cube file sums to $q electrons"
+else
+  echo "   FAIL  grid2cube: density sums to ${q:-nothing} electrons (expected 8); see $T/grid2cube.log"; bad=1
+fi
+
+#    (box = the cell, 61 points per side: with the repeated end points left
+#    out these are the 60 mesh points of the calculation)
+rm -f "$T/h2o.XSF"   # (it would ask before overwriting one)
+conv rho2xsf 'h2o\nA\n0 0 0\n8 0 0\n0 8 0\n0 0 8\n61 61 61\nRHO\nBYE\n'
+q=$(awk -v bohr=0.529177 '
+  /BEGIN_DATAGRID_3D/ { getline; n1 = $1; n2 = $2; n3 = $3; getline
+                        getline; vol = $1; getline; vol *= $2; getline; vol *= $3; on = 1; k = 0; next }
+  /END_DATAGRID_3D/   { on = 0 }
+  on { for (i = 1; i <= NF; i++) {
+         if (k % n1 < n1 - 1 && int(k / n1) % n2 < n2 - 1 && int(k / (n1 * n2)) < n3 - 1) s += $i
+         k++ } }
+  END { if (n1 > 1 && n2 > 1 && n3 > 1)
+          printf "%.4f", s * vol / (bohr * bohr * bohr) / ((n1 - 1) * (n2 - 1) * (n3 - 1)) }' "$T/h2o.XSF" 2>/dev/null)
+if near "$q" 8 0.002; then
+  echo "   ok    rho2xsf: density in the XSF file sums to $q electrons"
+else
+  echo "   FAIL  rho2xsf: density sums to ${q:-nothing} electrons (expected 8); see $T/rho2xsf.log"; bad=1
+fi
 exit $bad
