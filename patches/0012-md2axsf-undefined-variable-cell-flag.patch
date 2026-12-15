@@ -1,0 +1,12 @@
+--- a/Util/Contrib/APostnikov/md2axsf.f
++++ b/Util/Contrib/APostnikov/md2axsf.f
+@@ -75,6 +75,9 @@
+         open (ii2,file=inpfil,form='formatted',status='old',err=801)
+         write (6,*) 'Found and opened: ',inpfil
+         call test_mdc(ii2,nat,varcel,nstep)
++C       test_mdc does not set varcel, which was then used undefined.
++C       Every step of a .MD_CAR file carries its cell vectors.
++        varcel = .true.
+       elseif (trim(suffix).eq.'ANI') then
+         mdmod = 3
+         open (ii2,file=inpfil,form='formatted',status='old',err=801)

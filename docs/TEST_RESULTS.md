@@ -9,6 +9,11 @@ ELPA 2020.05.001, PEXSI, SuperLU_DIST and PT-SCOTCH), and HDF5 2.3.0,
 NetCDF-C 4.10.1 and NetCDF-Fortran 4.6.4 built with parallel I/O by
 `scripts/2b_netcdf_parallel.sh`.
 
+Patches 0010 to 0012 and the socket-file part of patch 0002 were added on 15
+December 2026. Sections 3 and 4 describe the packages built that day; the
+numbers of section 1 are from the build of the day before. GitHub Actions
+runs the suite again on every push (see the badge in the README).
+
 ## 1. SIESTA test suite (`scripts/4_test.sh`)
 
 The script runs SIESTA's own ctest suite and compares the results with the
@@ -145,8 +150,11 @@ path:
 | the same with `CDF.Save T`, `SaveRho T` | -466.103391 eV, `h2o.nc` written | -466.103391 eV, `h2o.nc` written |
 | the same with `CDF.MPI T` in addition | – | -466.103391 eV; `h2o.nc` has the same contents as the file of the row above |
 | bulk Si, 8 atoms, 3x3x3 k-points | Total = -862.543621 eV (4 threads, 11 s) | -862.543621 eV (4 processes, 8 s) |
+| every program of `bin` started once in an empty folder with nothing on its standard input | all 88 start (most then stop with a message of their own) | all 94 start |
+| `xv2xsf`, `grid2cube`, `rho2xsf` on the water run | cell and positions correct; the density of both files sums to 8.0000 electrons | the same |
+| `fmixmd-driver`: two SIESTA instances started at the same moment in one folder and driven through pipes (needs patch 0010) | first energies -459.738131 and -466.387069 eV, as in the Linux build | the same |
 
-The energy and NetCDF checks of this table are repeated by
+All checks of this table except the first are repeated by
 `scripts/6_smoke_test.sh` after every packaging; the DLL check is part of
 `scripts/5_package.sh`.
 
@@ -157,7 +165,168 @@ libraries, built before the pipe emulation was added): graphene (48 atoms,
 build; a Lua script driving a run (flook); NetCDF output (`write_ncdf` test
 input, 10 `.nc` files).
 
-## 4. Known limitations
+## 4. Helper programs
+
+SIESTA's test suite runs only a few of the programs in `bin` besides
+`siesta.exe`: seven utilities, TBtrans and the QM/MM driver. All the others
+were therefore run one by one from both packages and, with the same input
+files, from the Linux build of SIESTA 5.4.2 (conda-forge, gfortran 14, under
+WSL). The output files of the two platforms were then compared: byte by byte,
+and where the bytes differ, number by number with a relative tolerance of
+1e-6 (2e-6 to 1e-4 in the nine cases in which each platform runs its own
+SIESTA calculation and prints energies and forces with six decimals). Inputs
+are the examples and test inputs that ship with SIESTA where they exist, and
+otherwise small calculations made with the Windows `siesta.exe` (water, O2,
+bulk Si, FeN, bcc Fe with spin-orbit, Mg slabs, benzene). 116 cases cover
+every program of the packages except `siesta_qmmm`, which has eight tests in
+the suite.
+
+"same" means: every output file of every case of that row agrees with the
+Linux build. The other entries are explained below the tables.
+
+
+**Structure and real-space grids**
+
+| Program | What was run | OpenMP package | MPI package |
+|---|---|---|---|
+| `xv2xsf` | water molecule `.XV` to XSF | same | same |
+| `grid2cube` | charge density of water to a Gaussian cube file | same | same |
+| `rho2xsf` | the same density on a 61x61x61 box, XSF | same | same |
+| `g2c_ng` | cube files for a non-orthogonal cell (bulk Si, with atom translation) and for a spin-polarized grid (O2: up, down, sum, difference) | same | same |
+| `v_info` | plane average of the electrostatic potential (Mg slab, bulk Si) | same | same |
+| `grid2val` | interpolated values at given points (orthorhombic, monoclinic and fcc cells) | same | same |
+| `grid_rotate` | cyclic permutation of the grid axes; values cross-checked with grid2val | same | same |
+| `grid_supercell` | factors 1 1 1 and real supercells (2x1x3, 1x2x1) | factors 1 1 1: same; real supercells: wrong on both platforms (see below) | factors 1 1 1: same; real supercells: wrong on both platforms (see below) |
+| `grid2cdf`, `cdf2grid` | binary grid to NetCDF and back, three cells, one spin-polarized | same | same |
+| `cdf2xsf` | NetCDF grid to XSF | same | same |
+| `cdf_diff` | density difference of three NetCDF grids (molecule on a slab) | same | same |
+| `cdf_get_cell` | cell and mesh stored in a NetCDF grid | same | same |
+| `cdf_laplacian` | Laplacian through FFT, with and without sign filter | same | same |
+| `cdf_fft` | Fourier coefficients of a density; F(G=0) gives the number of electrons | same | same |
+| `grid1d`, `grid2d` | values along a segment and on a rectangle, both input styles | same | same |
+| `macroave`, `permute` | planar and macroscopic average of density and potential of a Mg slab; ABINIT-format input (synthetic file); slab normal along x after `permute` | same | same |
+
+**Bands, densities of states, wave functions**
+
+| Program | What was run | OpenMP package | MPI package |
+|---|---|---|---|
+| `gnubands` | band files without spin, spin-polarized and with spin-orbit; all options | same | same |
+| `Eig2DOS` | DOS from `.EIG`/`.KP`: one spin, two spins, spin-orbit; Gaussian and Lorentzian broadening | same | same |
+| `fat` | fat-band projections: bulk Si, spin-polarized FeN, bcc Fe with spin-orbit | same | same |
+| `eigfat2plot` | `.EIGFAT` files to plot data | same | same |
+| `mprop` | projected DOS and COOP/COHP: bulk Si, spin-polarized FeN, water (job files of `Util/COOP/Tests`) | same | same |
+| `spin_texture`, `read_spin_texture` | spin texture of bcc Fe with spin-orbit, and its conversion to XSF/XYZ | same | same |
+| `dm_creator` | density matrix from wave functions: spin-orbit input; inputs without spin and with collinear spin | spin-orbit input: same; the other inputs stop on both platforms (see below) | spin-orbit input: same; the other inputs stop on both platforms (see below) |
+| `pdosxml` | PDOS of the oxygen orbitals: shipped sample, water, O2 (spin-polarized) | same | same |
+| `readwfx` | text dump of `.WFSX` files: k-points, Gamma only, two spins, spinors, selected k-points | same | same |
+| `wfsx2wfs`, `readwf`, `wfs2wfsx` | round trip WFSX to WFS to WFSX with text dumps of both | same | same |
+| `wfsnc2wfsx` | NetCDF wave-function file to WFSX | same | same |
+| `orbmol_proj` | projection on molecular orbitals, the example of `Util/Projections` (Na atom on a Na slab) | same | same |
+| `eig2bxsf` | Fermi-surface files: the upstream test input, FeN, Fe with spin-orbit, Si | same | same |
+| `fmpdos` | PDOS selections by atom, species and n/l/m: upstream test input, Si, FeN, Fe with spin-orbit | same | same |
+
+**Density matrices, Hamiltonians, basis sets, pseudopotentials**
+
+| Program | What was run | OpenMP package | MPI package |
+|---|---|---|---|
+| `dmfilter` | filtering of density matrices (water, bulk Si, non-collinear) | same | same |
+| `dmbs2dm`, `dmUnblock` | conversion of blocked density-matrix files; a file written by SIESTA 5 for a periodic system | same; the file of a periodic system is refused on both platforms (see below) | same; the file of a periodic system is refused on both platforms (see below) |
+| `dm_noncol_sign_flip4` | sign flip of the fourth spin component | same | same |
+| `hsx2hs`, `hs2hsx` | both directions: molecule, bulk, non-collinear, spin-polarized chain | same | same |
+| `gen-basis` | basis generation for six inputs: `.psf` and `.psml` pseudopotentials, charge confinement, Bessel orbitals, soft confinement | five inputs: same; one ends in a crash on both platforms (see below) | five inputs: same; one ends in a crash on both platforms (see below) |
+| `ioncat` | contents of `.ion` files | same | same |
+| `mixps`, `fractional` | mixed and fractional-charge pseudopotentials | same | same |
+| `psml2psf` | PSML to `.psf` | same | same |
+| `psop` | Kleinman-Bylander operator, non-relativistic and relativistic pseudopotentials | same | same |
+| `get_chem_labels` | species labels of fdf files | same | same |
+| `fdf2grimme` | Grimme dispersion blocks for fdf files | same | same |
+| `s-dftd3` | DFT-D3 energies, gradients and stress: validation set of the library, periodic Si, parameter files | same | same |
+| `mctc-convert` | structure file conversions between ten formats | same | same |
+| `sies2arc` | SIESTA output to `.arc` | same | same |
+| `pvtsp` | sparsity pattern and pivoting of an `.HSX` file | same | same |
+| `cdf2dm`, `dm2cdf`, `lwf2cdf` | started without input | same | same |
+
+**Vibrations, optics, STM, unfolding**
+
+| Program | What was run | OpenMP package | MPI package |
+|---|---|---|---|
+| `fcbuild` | the five examples of `Util/Vibra` | same | same |
+| `vibra` | phonons from the shipped force constants, from force constants computed by the Windows `siesta.exe` for water, and the full chain fcbuild, siesta, vibra for Si | same | same |
+| `vib2xsf`, `vib2vesta` | mode arrows and animations for water and Si | same | same |
+| `xv2vesta` | the upstream test input and a 54-atom cell | same | same |
+| `md2axsf` | `.ANI`, binary `.MD` and `.MD_CAR` input, fixed and variable cell, with and without output box | same | same |
+| `optical_input`, `optical` | dielectric function of Si and of spin-polarized Fe (with Drude term) | same | same |
+| `denchar` | charge density and wave functions in 2D and 3D, bulk Si and spin-polarized Fe | same | same |
+| `ol-stm` | STM and STS of benzene (shipped example) | agrees with the LDOS that `siesta.exe` writes (the Linux build has no `ol-stm`, see below) | agrees with the LDOS that `siesta.exe` writes (the Linux build has no `ol-stm`, see below) |
+| `plstm`, `plsts` | STM images (constant height and constant current) and STS spectra | same | same |
+| `unfold` | band unfolding of an 8-atom Si cell and of Fe, with and without refolding | same | same |
+| `lindhard` | the test of `Util/Lindhard` and a second mesh | same | same |
+
+**Transport, job tools, drivers**
+
+| Program | What was run | OpenMP package | MPI package |
+|---|---|---|---|
+| `tbtrans` | carbon chain of the TranSiesta test: transmission, DOS, contour | same | same |
+| `phtrans` | the same matrices on a positive energy window (no phonon input can be made without the Python package sisl, so this only exercises the program) | same | same |
+| `tscontour`, `ts2ts` | contour points; conversion of an old TranSiesta input | same | same |
+| `countJobs`, `runJobs`, `getResults`, `horizontal` | four water jobs: counted, run, results collected | same | same |
+| `simplex`, `swarm` | minimisation of an analytic function through the job script (swarm uses random numbers, so only convergence to the known minimum is compared) | same | same |
+| `f2fmaster`, `f2fslave` | the pair exchanges data over a UNIX-domain socket | same | same |
+| `pipes_serial`, `sockets_serial` | SIESTA as a subroutine: forces for two water geometries | same | same |
+| `fmixmd-driver` | two SIESTA instances at once, 10 molecular dynamics steps | same | same |
+| `pipes_parallel`, `sockets_parallel` | the same drivers starting SIESTA on 2 MPI processes | not in this package | same |
+| `mpi_driver` | SIESTA linked in as a subroutine, 2 MPI processes | not in this package | same |
+| `phonons` | 9 MPI processes, one SIESTA instance each: force constants of water | not in this package | same |
+| `protoNEB` | 3 MPI processes, three images of NH3 | not in this package | same |
+| `intdos2eig` | eigenvalues from an integrated DOS (small synthetic file) | not in this package | agrees with a result worked out by hand (the Linux build has no `intdos2eig`) |
+
+Rows that are not "same":
+
+- `grid_supercell` with a real supercell: wrong on both platforms. The copy
+  loop of `Util/Grid/grid_supercell.F90` shifts by the supercell factor
+  instead of the mesh size (`jx = ix + i1*n1`), so most of the output grid is
+  never assigned. Factors 1 1 1 give the same file on both platforms. Not
+  patched here.
+- `dm_creator` works for wave functions from a spin-orbit run (the same
+  density matrix on both platforms). For inputs without spin or with
+  collinear spin it stops on both platforms at the same statement with "I/O
+  past end of record": the logical `non_coll` in `Util/COOP/dm_creator.F90`
+  is only ever set to true and is otherwise used without a value. Not patched
+  here.
+- `dmbs2dm` and `dmUnblock` on a density matrix that SIESTA 5 wrote for a
+  periodic system: both platforms stop with the same message (the third
+  integer of the header, a supercell size, is read as a block size).
+- `gen-basis` with the input `si-tzp.fdf` and a PSML pseudopotential ends
+  with a segmentation fault on both platforms after writing the same
+  potential files; the same input with the `.psf` pseudopotential and the
+  four other inputs give the same results.
+- `ol-stm` is not part of the Linux build. Its LDOS on a plane was compared
+  with the LDOS that `siesta.exe` writes for the same energy window: largest
+  difference 5e-6 of the maximum.
+- `intdos2eig` exists only in the MPI package and not in the Linux build; its
+  output was compared with a result worked out by hand.
+- `cdf2dm`, `dm2cdf`, `lwf2cdf`: SIESTA 5.4.2 builds these three without its
+  `CDF` definition, so on both platforms they only print "No netCDF support
+  at compile time".
+- `pipes_parallel`, `sockets_parallel`: the Linux reference is the serial
+  flavour of the same driver (same geometries and output). With Open MPI 5
+  under WSL the parallel flavour, which starts `mpirun -np 2 siesta` itself,
+  did not get past reading its input.
+- `phonons`: the force constants agree (largest difference 3e-12), and so
+  does every energy that was printed; see the limitation on `MAIN_OUTPUT` in
+  the next section.
+
+Four defects of the Windows build were found by these comparisons and are
+fixed by patches 0002 (left-over socket file), 0010 (two SIESTA processes
+starting in one folder), 0011 (`fat` and `mprop` stopped on any input) and
+0012 (`md2axsf` lost the cell history of a `.MD_CAR` file). The tables show
+the state after these fixes.
+
+`simplex`, `swarm` and the job tools start their job script with `sh`, so a
+POSIX shell (for example the one of Git for Windows) has to be on the `PATH`
+for them.
+
+## 5. Known limitations
 
 - No GPU code paths of ELPA, no external ELPA library, no CheSS (see the
   README for the reasons).
@@ -177,6 +346,17 @@ input, 10 `.nc` files).
 - In the pipe and socket interfaces `siesta.exe` is started directly instead
   of through a Unix shell line; a launcher command given by the calling
   program is passed to `cmd.exe` unchanged.
+- A program that links SIESTA as a subroutine over MPI (`fsiesta_mpi`; the
+  examples `mpi_driver`, `phonons`, `protoNEB`): what the program itself
+  prints to standard output after `siesta_launch` is written to a file
+  `MAIN_OUTPUT` in the working folder. SIESTA's source documents this for a
+  program that did not open unit 6 on a file of its own; on Linux it depends
+  on the MPI launcher (Open MPI gives each process a terminal, and the output
+  then stays on standard output), with Microsoft MPI it is always the case.
+  When several processes print there at the same time, as the nine processes
+  of `phonons` do, some lines get lost (1 to 7 of 18 in six runs). Results
+  that are computed are not affected, and each SIESTA instance writes its own
+  output file completely.
 - The i-PI socket protocol was exercised only through SIESTA's own
   `fsiesta_sockets` driver (inet sockets on localhost), not with i-PI itself.
 - The test suite was run with one OpenMP thread per test, as SIESTA's suite

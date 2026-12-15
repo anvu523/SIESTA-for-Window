@@ -1,0 +1,28 @@
+--- a/Util/COOP/fat.f90
++++ b/Util/COOP/fat.f90
+@@ -267,8 +267,10 @@
+   read(mpr_u,*) sflnm
+   read(mpr_u,*) what
+ 
++  ! (the limit is passed by value: the routine sets its "ncb" argument to
++  ! zero first, which also changed the limit when both were the same variable)
+   call read_curve_information(.true.,.false.,  &
+-                                    mpr_u,no_u,ncb,ncb,tit,orb_mask,dtc)
++                                    mpr_u,no_u,(ncb),ncb,tit,orb_mask,dtc)
+ 
+   orb_mask(:,2,1:ncb) = .true.       ! All orbitals considered
+ 
+--- a/Util/COOP/mprop.f90
++++ b/Util/COOP/mprop.f90
+@@ -420,8 +420,10 @@
+   read(mpr_u,*) sflnm
+   read(mpr_u,*) what
+ 
++  ! (the limit is passed by value: the routine sets its "ncb" argument to
++  ! zero first, which also changed the limit when both were the same variable)
+   call read_curve_information(dos,coop,  &
+-                                    mpr_u,no_u,ncb,ncb,tit,orb_mask,dtc)
++                                    mpr_u,no_u,(ncb),ncb,tit,orb_mask,dtc)
+   if (dos) then
+      orb_mask(:,2,1:ncb) = .true.       ! All orbitals considered
+   endif

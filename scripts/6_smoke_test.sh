@@ -150,4 +150,21 @@ if near "$q" 8 0.002; then
 else
   echo "   FAIL  rho2xsf: density sums to ${q:-nothing} electrons (expected 8); see $T/rho2xsf.log"; bad=1
 fi
+
+# 3. Two SIESTA processes at once. The FmixMD driver, an example of the
+#    "SIESTA as a subroutine" interface over pipes that comes with SIESTA,
+#    starts two instances in one folder at the same moment (a fast and a
+#    converged calculation of a water molecule) and asks both for energy and
+#    forces at every step of a short molecular dynamics run.
+F=$RUN/fmixmd; mkdir -p "$F"
+cp "$SRC"/Util/SiestaSubroutine/FmixMD/{driver.dat,h2o.fast.fdf,h2o.conv.fdf} "$SRC"/Tests/Pseudos/{H,O}.psf "$F/"
+( cd "$F" && clean $TO -k 5 900 "$DIST/bin/fmixmd-driver.exe" < driver.dat > driver.out 2> driver.err )
+rc=$?
+set -- $(grep 'siesta_forces: energy' "$F/driver.out" 2>/dev/null | head -2 | awk '{print $NF}')
+if [ $rc -eq 0 ] && near "${1:-}" -459.738131 0.002 && near "${2:-}" -466.387069 0.002 &&
+   grep -q 'sample: Et' "$F/driver.out"; then
+  echo "   ok    fmixmd-driver: two SIESTA instances at once, energies $1 and $2 eV"
+else
+  echo "   FAIL  fmixmd-driver: rc=$rc, energies ${1:-none} and ${2:-none} eV (expected -459.738131 and -466.387069); see $F"; bad=1
+fi
 exit $bad

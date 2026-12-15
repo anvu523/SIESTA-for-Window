@@ -7,7 +7,7 @@ Patches and build scripts that produce a **native 64-bit Windows build of
 Windows 10/11: no WSL, no Cygwin and no MSYS2 are needed at run time.
 
 SIESTA officially supports Linux and macOS only. Its source does not build on
-Windows as released; this repository holds the nine patches that fix that,
+Windows as released; this repository holds the twelve patches that fix that,
 plus scripts that download the official tarball, patch it, build it with the
 MSYS2 UCRT64 toolchain, run the SIESTA test suite and collect a standalone
 package.
@@ -60,6 +60,10 @@ the calling program is handed to `cmd.exe` unchanged, so it has to be a valid
 Windows command.
 
 ## Using the package
+
+Ready-made packages (two zip files, nothing to build) are on the
+[Releases](https://github.com/anvu523/SIESTA-for-Window/releases) page:
+download one and unzip it anywhere.
 
 OpenMP variant:
 
@@ -114,7 +118,7 @@ is recompiled.
 | build | `scripts/3_build.sh` | configures with CMake and compiles. flook, Wannier90 and (MPI variant) ELSI with its copies of ELPA, PEXSI, SuperLU_DIST and PT-SCOTCH are fetched by SIESTA's own build system; `scripts/fix_fetched_sources.sh` then fixes the few fetched files that do not compile on Windows |
 | test | `scripts/4_test.sh` | runs the SIESTA test suite with per-test and whole-run time limits |
 | package | `scripts/5_package.sh` | copies the executables and every DLL they need into `dist/SIESTA-5.4.2-win64` (or `-win64-mpi`) |
-| smoke | `scripts/6_smoke_test.sh` | runs the finished package without MSYS2 on the `PATH` and compares a few total energies (and, for the MPI variant, a NetCDF file written in parallel) with known values; starts every program in `bin` once to catch missing DLLs, and checks the output of `xv2xsf`, `grid2cube` and `rho2xsf` |
+| smoke | `scripts/6_smoke_test.sh` | runs the finished package without MSYS2 on the `PATH` and compares a few total energies (and, for the MPI variant, a NetCDF file written in parallel) with known values; starts every program in `bin` once to catch missing DLLs, checks the output of `xv2xsf`, `grid2cube` and `rho2xsf`, and runs `fmixmd-driver`, which drives two SIESTA instances at once through pipes |
 
 Everything is built in `~/siesta-build` (override with `SIESTA_WORK`). Useful
 variables: `JOBS` (parallel compile jobs), `SIESTA_MARCH` (`native` to tune for
@@ -123,6 +127,8 @@ an existing SIESTA source tree, e.g. a git checkout, instead of the tarball).
 
 The same stages run on GitHub Actions for both variants on every push
 (`.github/workflows/build.yml`); the packages are kept as workflow artifacts.
+Pushing a tag `v...` runs them once more and, if everything passes, publishes
+the two packages as a release.
 
 ## The patches
 
@@ -133,6 +139,7 @@ The same stages run on GitHub Actions for both variants on every push
 | | gfortran does not predefine `_WIN32` for Fortran | define `SIESTA__WINDOWS`; link `ws2_32` |
 | | Microsoft MPI has no `mpi_f08` module, and CMake then forces the "legacy" interface module, which a few MPI calls in SIESTA do not match | honour an explicit `SIESTA_WITH_MPI_INTERFACES=none` |
 | `0002-sockets-winsock` | `sockets.c` (i-PI socket interface) uses POSIX sockets | use Winsock2, including `AF_UNIX` |
+| | the file of a UNIX-domain socket stays behind in the temporary folder, which Windows does not empty at start-up, so every later run with the same socket name failed | on Windows the server removes a left-over socket file before it binds |
 | `0003-win32-getrusage` | Windows has no `getrusage()` | implementation on top of `GetProcessTimes` / `GetProcessMemoryInfo` |
 | `0004-kpoint-optional-procedure-pointer` | gfortran/MinGW emits an undefined external `process_k_cell_` when an internal procedure calls the host's optional dummy procedure | call it through a local procedure pointer |
 | `0005-flook-lua-generic-platform` | the flook build asks for `libdl` and `libreadline` and uses Lua's `linux` platform | build Lua with the `generic` platform, skip `dl`/`readline` on Windows |
@@ -140,6 +147,9 @@ The same stages run on GitHub Actions for both variants on every push
 | `0007-posix-compat-header` | the ELPA sources inside ELSI use `lfind()` with the POSIX signature and `sysconf(_SC_PAGESIZE)` | a small header, force-included into C files on Windows only |
 | `0008-portable-shell-commands` | `mkdir -p`, `cp`, `cat >>`, `rm -f` and `echo >>` are run through `system()`, which is `cmd.exe` on Windows (TBtrans `TBT.Directory`, siesta-as-subroutine over MPI, the QM/MM driver, `Util/JobList`); `ifconfig \| awk` is used to find the local IP address | procedures `mkdir_p`, `copy_files`, `append_file` and `remove_file` in module `posix_calls`, which pick the right command at run time; the IP address comes from Winsock |
 | `0009-ncdf-negative-mpi-communicator` | not specific to Windows: SIESTA's NetCDF wrapper treats a negative MPI communicator handle as "no communicator". MPICH-type libraries, Microsoft MPI included, give negative handles to duplicated communicators, so with `CDF.MPI T` only the first process wrote its part of the real-space grids, without any error | compare with the "no communicator" value instead of testing the sign |
+| `0010-concurrent-start-in-one-folder` | two SIESTA processes that start in one folder at the same moment (a driver with several instances, such as `fmixmd-driver` or the MPI `phonons` example) got in each other's way: at start-up SIESTA opens and deletes the file `0_NORMAL_EXIT`, and Windows cannot delete a file that another process has open, so one process stopped with "File cannot be deleted"; and both took the same clock-derived name `INPUT_TMP.nnnnn` for the copy of their standard input (the Windows clock ticks every 16 ms), so one stopped with "Cannot open file" | a failed deletion of that file is no longer an error (the other process removes it); a process that cannot create its temporary file tries the next name |
+| `0011-coop-curve-limit-aliasing` | not specific to Windows: `fat` and `mprop` pass one variable both as the maximum number of curves and as the number of curves read, and the reading routine sets it to zero first. With the gfortran 16 used here both programs stopped with "DOS or COOP curves limit exceeded" on any input (the Linux build, made with gfortran 14, happens to work) | pass the limit by value |
+| `0012-md2axsf-undefined-variable-cell-flag` | not specific to Windows: `md2axsf` uses its "variable cell" flag without setting it when the input is a `.MD_CAR` file. In this build the flag came out false, so the animation was written with one cell (that of the `.XV` file) instead of the cell of every step; the Linux build happens to get true | set the flag: every step of a `.MD_CAR` file carries its cell |
 
 A few files that SIESTA's build system downloads (so they cannot be part of
 `patches/`) are fixed by `scripts/fix_fetched_sources.sh`, MPI variant only:
@@ -152,10 +162,11 @@ A few files that SIESTA's build system downloads (so they cannot be part of
 | PEXSI `environment.hpp` | includes `execinfo.h` (glibc stack traces) and uses `srand48()` / `drand48()` | no stack trace on Windows; the two functions are supplied (same generator, same numbers as glibc) |
 | PT-SCOTCH `common_file_compress.c`, `common_file_decompress.c` | `sys/wait.h`, `pipe()`, `fork()`, `waitpid()` for reading and writing compressed graph files | `_pipe()`; compressed files, which PEXSI does not use, are refused |
 
-All changes are guarded so that they only take effect on Windows, with three
+All changes are guarded so that they only take effect on Windows, with these
 exceptions: patch 0004 is equivalent to the original code on every platform,
-patch 0008 keeps the original shell commands when not on Windows, and patch
-0009 fixes a problem that other platforms have too.
+patch 0008 keeps the original shell commands when not on Windows, patch 0010
+only makes two start-up steps tolerant of a second process, and patches 0009, 0011 and
+0012 fix problems that other platforms have too.
 
 ## Verification
 
@@ -170,6 +181,13 @@ the MPI variant, the ScaLAPACK, ELPA, ELSI and PEXSI solver tests. Details:
 [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md).
 `scripts/converged_check.sh` repeats the cross-check;
 `tests/known_deviations.txt` lists the affected tests.
+
+The helper programs, which the test suite hardly covers, were run one by one
+from both packages and compared with the Linux build on identical input files
+(116 cases; every program except `siesta_qmmm`, which the suite tests): section 4 of
+[docs/TEST_RESULTS.md](docs/TEST_RESULTS.md) lists them, together with the
+few cases that are wrong or fail in the same way on Linux. Four defects found
+that way are fixed by patches 0002, 0010, 0011 and 0012.
 
 ## License
 

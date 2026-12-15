@@ -1,0 +1,60 @@
+--- a/Src/siesta_init.F
++++ b/Src/siesta_init.F
+@@ -120,6 +120,7 @@
+ #endif
+       real(dp):: veclen       ! Length of a unit-cell vector
+       integer :: i, is, ispin, n_dm_items
++      integer :: sentinel_stat
+       integer :: neigmin      ! Min. number of eigenstates (per k point)
+       integer :: ns           ! Number of species
+       logical :: not_using_auxcell
+@@ -189,9 +190,16 @@
+       !!! now done in next block...  call reset_messages_file()
+ 
+       if (Node==0) then
+-         ! Make sure we delete this sentinel file
+-         open(unit=1,file="0_NORMAL_EXIT",status="unknown")
+-         close(unit=1,status="delete")
++         ! Make sure we delete this sentinel file.
++         ! Another SIESTA started in the same directory at the same
++         ! moment (e.g. two instances launched by one driver) can have
++         ! the file open; on Windows it then cannot be deleted. That
++         ! process deletes it itself, so this is not an error.
++         open(unit=1,file="0_NORMAL_EXIT",status="unknown",
++     $        iostat=sentinel_stat)
++         if (sentinel_stat == 0) then
++            close(unit=1,status="delete",iostat=sentinel_stat)
++         endif
+          ! reset_messages_file
+          open(unit=1,file="MESSAGES",status="replace",
+      $        position="rewind",action="write")
+--- a/Src/reinit_m.F90
++++ b/Src/reinit_m.F90
+@@ -146,17 +146,21 @@
+           ! In any of these two cases, we will copy the contents of
+           ! input_file / standard input to a newly created stdin_file.
+ 
+-          ! Make sure we get a new file
++          ! Make sure we get a new file, and open it to dump the input
++          ! data. Another SIESTA started in the same directory at the
++          ! same moment (e.g. two instances launched by one driver) can
++          ! pick the same name, as it is derived from the clock: the
++          ! open then fails for one of the two, which tries again.
+           call io_assign(lun_tmp)
+-          file_exists = .true.
+-          do while ( file_exists )
++          do
+              call system_clock( count )
+              write(stdin_file,"(a,i5.5)") 'INPUT_TMP.', mod(count,100000)
+              inquire(file=stdin_file, exist=file_exists )
++             if ( file_exists ) cycle
++             open(lun_tmp, file=stdin_file, form='formatted', &
++                  status='new', iostat=iostat)
++             if ( iostat == 0 ) exit
+           end do
+-
+-          ! Open this file to dump the input data.
+-          open(lun_tmp, file=stdin_file, form='formatted', status='new')
+           write(6,'(a)') 'reinit: Dumping input in ' // trim(stdin_file)
+           write(6,"(a,23('*'),a,28('*'))") '***', ' Dump of input data file '
+ 

@@ -1,6 +1,6 @@
 --- a/Src/sockets.c
 +++ b/Src/sockets.c
-@@ -36,13 +36,71 @@
+@@ -36,13 +36,76 @@
  
  #include <stdio.h>
  #include <stdlib.h>
@@ -57,6 +57,10 @@
 +}
 +#define SIESTA_NET_INIT() siesta_net_init()
 +#define SIESTA_UNIX_PATH(p, h) siesta_unix_path((p), sizeof(p), (h))
++/* The socket file of an earlier run is still there (nothing removes it at
++   exit, and the Windows temporary folder is not emptied at start-up as /tmp
++   usually is): bind() would fail on it, so the server removes it first. */
++#define SIESTA_UNIX_PREPARE(p) ((void) DeleteFileA(p))
 +#define read(s, b, l)  recv((SOCKET)(s), (b), (l), 0)
 +#define write(s, b, l) send((SOCKET)(s), (b), (l), 0)
 +#define close(s)       closesocket((SOCKET)(s))
@@ -69,11 +73,12 @@
  #include <netdb.h>
 +#define SIESTA_NET_INIT() ((void)0)
 +#define SIESTA_UNIX_PATH(p, h) do { strcpy((p), "/tmp/ipi_"); strcpy((p)+9, (h)); } while (0)
++#define SIESTA_UNIX_PREPARE(p) ((void)0)
 +#endif
  
  void open_socket(int *psockfd, int* inet, int* port, const char* host)
  /* Opens a socket.
-@@ -63,6 +121,8 @@
+@@ -63,6 +126,8 @@
  {
     int sockfd, ai_err;
  
@@ -82,7 +87,7 @@
     if (*inet>0)
     {  // creates an internet socket
        
-@@ -95,8 +155,7 @@
+@@ -95,8 +160,7 @@
        // fills up details of the socket addres
        memset(&serv_addr, 0, sizeof(serv_addr));
        serv_addr.sun_family = AF_UNIX;
@@ -92,7 +97,7 @@
        // creates a unix socket
    
        // creates the socket
-@@ -129,6 +188,8 @@
+@@ -129,6 +193,8 @@
  {
     int sockfd, srvsockfd, ai_err;
  
@@ -101,13 +106,14 @@
     if (*inet>0)
     {  // creates an internet socket
        
-@@ -175,8 +236,7 @@
+@@ -175,8 +241,8 @@
        // fills up details of the socket addres
        memset(&serv_addr, 0, sizeof(serv_addr));
        serv_addr.sun_family = AF_UNIX;
 -      strcpy(serv_addr.sun_path, "/tmp/ipi_");
 -      strcpy(serv_addr.sun_path+9, host);
 +      SIESTA_UNIX_PATH(serv_addr.sun_path, host);
++      SIESTA_UNIX_PREPARE(serv_addr.sun_path);
        // binds the socket to the descriptor
            bind(srvsockfd, (struct sockaddr *)&serv_addr, sizeof(serv_addr));
            if (srvsockfd < 0) 

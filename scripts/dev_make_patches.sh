@@ -47,6 +47,22 @@ gen 0008-portable-shell-commands.patch Src/posix_calls.f90 Util/JobList/Src/posi
 # handle for "no communicator", which switched off NetCDF parallel I/O
 # (CDF.MPI) with MPICH-type MPI libraries, MS-MPI included
 gen 0009-ncdf-negative-mpi-communicator.patch Src/easy-ncdf/netcdf_ncdf.F90
+# Two SIESTA runs started at the same moment in one directory (a driver that
+# launches several instances, e.g. Util/SiestaSubroutine/FmixMD):
+# - Windows cannot delete a file that another process has open, and one run
+#   stopped with "File cannot be deleted" on the 0_NORMAL_EXIT sentinel;
+# - both picked the same clock-derived name INPUT_TMP.nnnnn for the copy of
+#   their standard input, and one stopped with "Cannot open file"
+gen 0010-concurrent-start-in-one-folder.patch Src/siesta_init.F Src/reinit_m.F90
+# Not specific to Windows: fat and mprop passed one variable both as the
+# maximum number of curves and as the number of curves read, which the reading
+# routine sets to zero first. With gfortran 16 both programs then stop with
+# "DOS or COOP curves limit exceeded"
+gen 0011-coop-curve-limit-aliasing.patch Util/COOP/fat.f90 Util/COOP/mprop.f90
+# Not specific to Windows: md2axsf used the "variable cell" flag undefined
+# when it read a .MD_CAR file. In the MinGW build it came out false, so the
+# animation got a single cell instead of the cell of every step
+gen 0012-md2axsf-undefined-variable-cell-flag.patch Util/Contrib/APostnikov/md2axsf.f
 
 # Every file that differs between the two trees must be in one of the patches
 missing=$({ diff -rq --exclude='_build*' --exclude='*.orig' --exclude='*.rej' --exclude=.windows-patchset "$A" "$B" || true; } |
