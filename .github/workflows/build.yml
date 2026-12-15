@@ -5,9 +5,12 @@ name: build
 on:
   push:
     branches: [main]
-    # A tag "v..." builds and tests both variants again and then publishes
-    # the two packages as a release (job "release" below).
-    tags: ['v*']
+    # A tag "v..." publishes the two packages as a release (job "release"
+    # below). If a run of this workflow has already built and tested the same
+    # sources, its packages are used; otherwise both variants are built and
+    # tested first. A tag "ci-release-test..." does the same without
+    # publishing anything.
+    tags: ['v*', 'ci-release-test*']
     paths-ignore: ['**.md', 'docs/**']
   pull_request:
     paths-ignore: ['**.md', 'docs/**']
@@ -18,8 +21,62 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # For a tag: is there a run of this workflow that built and tested the same
+  # sources (a commit that differs from the tag in documentation only)? A run
+  # that is still going is waited for.
+  find-build:
+    name: look for an existing build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run_id: ${{ steps.find.outputs.run_id }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 100
+      - id: find
+        run: |
+          same_sources() {
+            git cat-file -e "$1^{commit}" 2>/dev/null &&
+              git diff --quiet "$1" HEAD -- . ':(exclude)docs' ':(exclude)*.md'
+          }
+          has_packages() {
+            names=$(gh api "repos/$GH_REPO/actions/runs/$1/artifacts" < /dev/null \
+              --jq '[.artifacts[] | select(.expired == false) | .name] | join(" ")')
+            case " $names " in *" SIESTA-win64-omp "*) ;; *) return 1 ;; esac
+            case " $names " in *" SIESTA-win64-mpi "*) ;; *) return 1 ;; esac
+          }
+          run_id=
+          while read -r id sha status conclusion; do
+            [ "$id" = "$GITHUB_RUN_ID" ] && continue
+            same_sources "$sha" || continue
+            if [ "$status" != completed ]; then
+              echo "run $id (commit $sha) has the same sources and is still going: waiting for it"
+              gh run watch "$id" --interval 60 < /dev/null > /dev/null || true
+              conclusion=$(gh run view "$id" --json conclusion --jq .conclusion < /dev/null)
+            fi
+            [ "$conclusion" = success ] || continue
+            has_packages "$id" || continue
+            run_id=$id
+            echo "using the packages of run $id (commit $sha)"
+            break
+          done < <(gh run list --workflow build.yml --limit 40 \
+                     --json databaseId,headSha,status,conclusion \
+                     --jq '.[] | "\(.databaseId) \(.headSha) \(.status) \(.conclusion)"')
+          [ -n "$run_id" ] || echo "no run has built these sources: building now"
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+
   build:
     name: ${{ matrix.variant }}
+    # skipped for a tag whose sources have been built and tested already
+    needs: find-build
+    if: ${{ !cancelled() && needs.find-build.outputs.run_id == '' }}
     runs-on: windows-2022
     timeout-minutes: 330
     strategy:
@@ -101,12 +158,13 @@ jobs:
           path: dist/SIESTA-*
           retention-days: 30
 
-  # Runs only for a tag, and only after both variants were built, passed the
-  # test suite and the smoke test of the package.
+  # Runs only for a tag, with packages of both variants that were built,
+  # passed the test suite and the smoke test: those of the run found by
+  # "find-build", or else those of this run.
   release:
     name: release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [find-build, build]
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/') && (needs.find-build.outputs.run_id != '' || needs.build.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -114,15 +172,16 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      BUILD_RUN: ${{ needs.find-build.outputs.run_id || github.run_id }}
     steps:
       - uses: actions/checkout@v7
-      - name: Download the packages built by this run
+      - name: Download the packages
         run: |
           ver=$(sed -n 's/^SIESTA_VERSION=${SIESTA_VERSION:-\(.*\)}$/\1/p' scripts/env.sh)
           [ -n "$ver" ] || { echo "::error::no SIESTA_VERSION in scripts/env.sh"; exit 1; }
           mkdir pkg
           for v in omp mpi; do
-            gh run download "$GITHUB_RUN_ID" -n "SIESTA-win64-$v" -D "dl/$v"
+            gh run download "$BUILD_RUN" -n "SIESTA-win64-$v" -D "dl/$v"
             name=SIESTA-$ver-win64; [ "$v" = mpi ] && name=$name-mpi
             # the artifact holds either the package folder or its contents
             if [ -d "dl/$v/bin" ]; then mv "dl/$v" "pkg/$name"; else mv "dl/$v/$name" pkg/; fi
@@ -133,10 +192,18 @@ jobs:
           cd pkg
           for d in SIESTA-*; do zip -r -q -9 "$d.zip" "$d"; done
           sha256sum *.zip | tee SHA256SUMS.txt
+      - name: Release notes
+        run: |
+          { cat docs/RELEASE_NOTES.md
+            echo
+            echo "Built and tested by [workflow run $BUILD_RUN]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN)."
+          } > notes.md
+          tail -n 3 notes.md; ls -l pkg
       - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
         run: |
           gh release create "$GITHUB_REF_NAME" --verify-tag \
             --title "SIESTA for Windows $GITHUB_REF_NAME" \
-            --notes-file docs/RELEASE_NOTES.md \
+            --notes-file notes.md \
             pkg/*.zip pkg/SHA256SUMS.txt
 

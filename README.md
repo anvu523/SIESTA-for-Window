@@ -127,8 +127,10 @@ an existing SIESTA source tree, e.g. a git checkout, instead of the tarball).
 
 The same stages run on GitHub Actions for both variants on every push
 (`.github/workflows/build.yml`); the packages are kept as workflow artifacts.
-Pushing a tag `v...` runs them once more and, if everything passes, publishes
-the two packages as a release.
+Pushing a tag `v...` publishes the two packages as a release. The packages of
+a run that already built and tested the same sources are used (a commit that
+differs from the tag in documentation only counts as the same); if there is
+none, the stages run first and the release is made only if everything passes.
 
 ## The patches
 

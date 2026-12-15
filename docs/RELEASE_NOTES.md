@@ -53,10 +53,12 @@ because the files are not code-signed.
 
 ## How these files were made and checked
 
-The packages attached here were built by GitHub Actions from this tag: the
-official `siesta-5.4.2.tar.gz` (SHA-256 checked) plus the patches in
+The packages attached here were built by GitHub Actions from the sources of
+this tag: the official `siesta-5.4.2.tar.gz` (SHA-256 checked) plus the
+patches in
 [`patches/`](https://github.com/anvu523/SIESTA-for-Window/tree/main/patches),
-compiled with the MSYS2 UCRT64 toolchain (gfortran). The same workflow run
+compiled with the MSYS2 UCRT64 toolchain (gfortran). The workflow run that
+built them (linked at the end of this page) also
 
 - ran SIESTA's own test suite on both variants,
 - ran the packages without MSYS2 on the `PATH`: total energies of small
