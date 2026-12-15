@@ -7,7 +7,7 @@ Patches and build scripts that produce a **native 64-bit Windows build of
 Windows 10/11: no WSL, no Cygwin and no MSYS2 are needed at run time.
 
 SIESTA officially supports Linux and macOS only. Its source does not build on
-Windows as released; this repository holds the twelve patches that fix that,
+Windows as released; this repository holds the thirteen patches that fix that,
 plus scripts that download the official tarball, patch it, build it with the
 MSYS2 UCRT64 toolchain, run the SIESTA test suite and collect a standalone
 package.
@@ -150,6 +150,7 @@ the two packages as a release.
 | `0010-concurrent-start-in-one-folder` | two SIESTA processes that start in one folder at the same moment (a driver with several instances, such as `fmixmd-driver` or the MPI `phonons` example) got in each other's way: at start-up SIESTA opens and deletes the file `0_NORMAL_EXIT`, and Windows cannot delete a file that another process has open, so one process stopped with "File cannot be deleted"; and both took the same clock-derived name `INPUT_TMP.nnnnn` for the copy of their standard input (the Windows clock ticks every 16 ms), so one stopped with "Cannot open file" | a failed deletion of that file is no longer an error (the other process removes it); a process that cannot create its temporary file tries the next name |
 | `0011-coop-curve-limit-aliasing` | not specific to Windows: `fat` and `mprop` pass one variable both as the maximum number of curves and as the number of curves read, and the reading routine sets it to zero first. With the gfortran 16 used here both programs stopped with "DOS or COOP curves limit exceeded" on any input (the Linux build, made with gfortran 14, happens to work) | pass the limit by value |
 | `0012-md2axsf-undefined-variable-cell-flag` | not specific to Windows: `md2axsf` uses its "variable cell" flag without setting it when the input is a `.MD_CAR` file. In this build the flag came out false, so the animation was written with one cell (that of the `.XV` file) instead of the cell of every step; the Linux build happens to get true | set the flag: every step of a `.MD_CAR` file carries its cell |
+| `0013-socket-stop-all-mpi-processes` | not specific to Windows: in a run driven through a socket (`MD.TypeOfRun master`, `Master.interface socket`), only the first MPI process ended when the driver asked SIESTA to stop. The others waited for a broadcast that never came, so `mpiexec -n 2 siesta` stayed behind after every such run (the Linux build does the same) | the request to stop is broadcast and every process ends the run |
 
 A few files that SIESTA's build system downloads (so they cannot be part of
 `patches/`) are fixed by `scripts/fix_fetched_sources.sh`, MPI variant only:
@@ -165,8 +166,8 @@ A few files that SIESTA's build system downloads (so they cannot be part of
 All changes are guarded so that they only take effect on Windows, with these
 exceptions: patch 0004 is equivalent to the original code on every platform,
 patch 0008 keeps the original shell commands when not on Windows, patch 0010
-only makes two start-up steps tolerant of a second process, and patches 0009, 0011 and
-0012 fix problems that other platforms have too.
+only makes two start-up steps tolerant of a second process, and patches 0009,
+0011, 0012 and 0013 fix problems that other platforms have too.
 
 ## Verification
 
@@ -186,8 +187,8 @@ The helper programs, which the test suite hardly covers, were run one by one
 from both packages and compared with the Linux build on identical input files
 (116 cases; every program except `siesta_qmmm`, which the suite tests): section 4 of
 [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md) lists them, together with the
-few cases that are wrong or fail in the same way on Linux. Four defects found
-that way are fixed by patches 0002, 0010, 0011 and 0012.
+few cases that are wrong or fail in the same way on Linux. Five defects found
+that way are fixed by patches 0002, 0010, 0011, 0012 and 0013.
 
 ## License
 

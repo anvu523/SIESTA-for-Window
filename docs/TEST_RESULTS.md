@@ -9,8 +9,9 @@ ELPA 2020.05.001, PEXSI, SuperLU_DIST and PT-SCOTCH), and HDF5 2.3.0,
 NetCDF-C 4.10.1 and NetCDF-Fortran 4.6.4 built with parallel I/O by
 `scripts/2b_netcdf_parallel.sh`.
 
-Patches 0010 to 0012 and the socket-file part of patch 0002 were added on 15
-December 2026. Sections 3 and 4 describe the packages built that day; the
+Patches 0010 to 0013 and the socket-file part of patch 0002 were added on 15
+December 2026. Sections 3 and 4 describe the packages built that day (patch
+0013 came last: the driver cases of section 4 were repeated with it); the
 numbers of section 1 are from the build of the day before. GitHub Actions
 runs the suite again on every push (see the badge in the README).
 
@@ -321,6 +322,13 @@ fixed by patches 0002 (left-over socket file), 0010 (two SIESTA processes
 starting in one folder), 0011 (`fat` and `mprop` stopped on any input) and
 0012 (`md2axsf` lost the cell history of a `.MD_CAR` file). The tables show
 the state after these fixes.
+
+A fifth defect does not show in the compared files, and the Linux build has
+it as well: after `sockets_parallel` had finished, its `mpiexec -n 2 siesta`
+was still there. When the driver of a socket run asks SIESTA to stop, only
+the first MPI process ended the run and the others waited for ever (checked
+on Linux with `mpirun -np 2`, too). Patch 0013 fixes it: with 1, 2 and 4
+processes the job now ends at once.
 
 `simplex`, `swarm` and the job tools start their job script with `sh`, so a
 POSIX shell (for example the one of Git for Windows) has to be on the `PATH`

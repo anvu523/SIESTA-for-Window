@@ -1,0 +1,54 @@
+--- a/Src/iosockets.F90
++++ b/Src/iosockets.F90
+@@ -113,6 +113,7 @@
+   INTEGER                  :: inet, port, n
+   REAL(dp)                 :: aux(9), c(9)
+   REAL(dp),ALLOCATABLE     :: x(:)
++  logical                  :: stop_run
+ 
+ ! Open the socket, shared by the receive and send sides of communication
+   if (firstTime) then
+@@ -140,6 +141,7 @@
+ 
+ ! Read header from socket
+   header = ''
++  stop_run = .false.
+   if (IOnode) then
+     do
+       if (leqi(master,'i-pi')) then
+@@ -148,7 +150,8 @@
+         ! Immediately stop if requested
+         if (trim(header)=='EXIT') then ! we are done!
+           call close_socket(socket)
+-          call bye(myName//'STOP requested by driver')
++          stop_run = .true.
++          exit ! do loop
+         end if
+         
+         if (trim(header)/='STATUS') exit ! do loop
+@@ -161,7 +164,8 @@
+         if (trim(header)=='quit') then
+           call writebuffer(socket,'quitting')
+           call close_socket(socket)
+-          call bye(myName//'STOP requested by driver')
++          stop_run = .true.
++          exit ! do loop
+         elseif (trim(header)=='wait') then
+           call writebuffer(socket,'ready')
+           cycle ! do loop
+@@ -173,6 +177,15 @@
+       endif ! leqi(master)
+     enddo
+   endif ! IOnode
++
++! All the processes have to end the run together: if only the IO node
++! stopped, the others would wait for the next broadcast for ever and the
++! MPI job would never finish.
++#ifdef MPI
++  call MPI_Bcast(stop_run, 1, MPI_Logical, 0, MPI_Comm_World, MPIerror)
++#endif
++  if (stop_run) call bye(myName//'STOP requested by driver')
++
+ #ifdef MPI
+   call MPI_Bcast(header, MSGLEN, MPI_Character, 0, MPI_Comm_World, MPIerror)
+ #endif

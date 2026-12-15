@@ -30,7 +30,16 @@
       $        position="rewind",action="write")
 --- a/Src/reinit_m.F90
 +++ b/Src/reinit_m.F90
-@@ -146,17 +146,21 @@
+@@ -49,7 +49,7 @@
+     character(len=50) :: fileout
+ 
+     integer :: narg, count
+-    integer :: length, lun, lun_tmp, iostat, ierr
++    integer :: length, lun, lun_tmp, iostat, ierr, nfail
+     character(len=256) :: line
+     character(len=label_length) :: aux_str
+     logical :: stdin_file_found
+@@ -146,17 +146,26 @@
            ! In any of these two cases, we will copy the contents of
            ! input_file / standard input to a newly created stdin_file.
  
@@ -40,9 +49,11 @@
 +          ! same moment (e.g. two instances launched by one driver) can
 +          ! pick the same name, as it is derived from the clock: the
 +          ! open then fails for one of the two, which tries again.
++          ! (Bounded, so that an error of another kind is reported.)
            call io_assign(lun_tmp)
 -          file_exists = .true.
 -          do while ( file_exists )
++          nfail = 0
 +          do
               call system_clock( count )
               write(stdin_file,"(a,i5.5)") 'INPUT_TMP.', mod(count,100000)
@@ -51,6 +62,9 @@
 +             open(lun_tmp, file=stdin_file, form='formatted', &
 +                  status='new', iostat=iostat)
 +             if ( iostat == 0 ) exit
++             nfail = nfail + 1
++             if ( nfail > 1000 ) call die('reinit: Cannot create file ' // &
++                  trim(stdin_file))
            end do
 -
 -          ! Open this file to dump the input data.

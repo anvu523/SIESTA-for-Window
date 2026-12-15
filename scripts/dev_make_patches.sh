@@ -63,6 +63,11 @@ gen 0011-coop-curve-limit-aliasing.patch Util/COOP/fat.f90 Util/COOP/mprop.f90
 # when it read a .MD_CAR file. In the MinGW build it came out false, so the
 # animation got a single cell instead of the cell of every step
 gen 0012-md2axsf-undefined-variable-cell-flag.patch Util/Contrib/APostnikov/md2axsf.f
+# Not specific to Windows: when the driver of a socket run ("MD.TypeOfRun
+# master" with "Master.interface socket") asks SIESTA to stop, only the first
+# MPI process ended; the others waited for a broadcast that never came, and
+# "mpiexec -n 2 siesta" stayed behind after every such run
+gen 0013-socket-stop-all-mpi-processes.patch Src/iosockets.F90
 
 # Every file that differs between the two trees must be in one of the patches
 missing=$({ diff -rq --exclude='_build*' --exclude='*.orig' --exclude='*.rej' --exclude=.windows-patchset "$A" "$B" || true; } |
