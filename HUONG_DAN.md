@@ -41,7 +41,7 @@ Biến thể OpenMP, trong PowerShell:
 $env:PATH = "C:\duong\dan\SIESTA-5.4.2-win64\bin;" + $env:PATH
 cd C:\duong\dan\toi\bai
 $env:OMP_NUM_THREADS = 6
-siesta.exe ten_bai.fdf > ten_bai.out
+siesta.exe -o ten_bai.out ten_bai.fdf
 ```
 
 Biến thể MPI (cài Microsoft MPI một lần: `winget install -e --id Microsoft.msmpi`):
@@ -50,10 +50,11 @@ Biến thể MPI (cài Microsoft MPI một lần: `winget install -e --id Micros
 $env:PATH = "C:\duong\dan\SIESTA-5.4.2-win64-mpi\bin;" + $env:PATH
 cd C:\duong\dan\toi\bai
 $env:OMP_NUM_THREADS = 1
-mpiexec -n 4 siesta.exe ten_bai.fdf > ten_bai.out
+mpiexec -n 4 siesta.exe -o ten_bai.out ten_bai.fdf
 ```
 
 - Thư mục bài phải có tệp `.fdf` và các tệp giả thế (`.psf` hoặc `.psml`).
+- Tùy chọn `-o` bảo SIESTA tự ghi kết quả vào tệp. Đừng dùng dấu `>` trong Windows PowerShell: tệp kết quả sẽ ở dạng UTF-16, nhiều công cụ đọc kết quả của SIESTA không đọc được.
 - `OMP_NUM_THREADS` (bản OpenMP) hoặc số sau `-n` (bản MPI) nên bằng số lõi thật của máy. Với MPI đừng đặt nhiều hơn số lõi thật: các tiến trình đang chờ vẫn chiếm CPU nên chạy sẽ chậm đi rất nhiều.
 - Khi dòng cuối của tệp `.out` là `Job completed` thì bài đã chạy xong.
 - Lần chạy đầu tiên có thể chậm do Windows Defender quét các tệp mới.

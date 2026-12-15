@@ -67,7 +67,7 @@ OpenMP variant:
 $env:PATH = "C:\path\to\SIESTA-5.4.2-win64\bin;" + $env:PATH
 cd C:\path\to\my_calculation
 $env:OMP_NUM_THREADS = 6
-siesta.exe my_system.fdf > my_system.out
+siesta.exe -o my_system.out my_system.fdf
 ```
 
 MPI variant (install Microsoft MPI once: `winget install -e --id Microsoft.msmpi`):
@@ -76,10 +76,13 @@ MPI variant (install Microsoft MPI once: `winget install -e --id Microsoft.msmpi
 $env:PATH = "C:\path\to\SIESTA-5.4.2-win64-mpi\bin;" + $env:PATH
 cd C:\path\to\my_calculation
 $env:OMP_NUM_THREADS = 1
-mpiexec -n 4 siesta.exe my_system.fdf > my_system.out
+mpiexec -n 4 siesta.exe -o my_system.out my_system.fdf
 ```
 
-Pass the `.fdf` file as an argument as shown. In `cmd.exe` the classic
+Pass the `.fdf` file as an argument and name the output file with `-o`, as
+shown: SIESTA then writes the file itself. Do not redirect with `>` in Windows
+PowerShell, which stores the output as UTF-16 text that many tools reading
+SIESTA output cannot handle. In `cmd.exe` the classic
 `siesta.exe < my_system.fdf > my_system.out` also works. With `mpiexec`, use
 at most as many processes as the PC has physical cores: Microsoft MPI keeps
 waiting processes busy, so oversubscribing makes a run much slower.

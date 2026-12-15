@@ -29,7 +29,11 @@ How to run (PowerShell)
      cd C:\path\to\my_calculation
 3. Run with N processes (at most the number of physical cores):
      $env:OMP_NUM_THREADS = 1
-     mpiexec -n 4 siesta.exe my_system.fdf > my_system.out
+     mpiexec -n 4 siesta.exe -o my_system.out my_system.fdf
+
+The -o option makes SIESTA write the output file itself. Do not redirect with
+">" in Windows PowerShell: it stores the output as UTF-16 text, which many
+tools that read SIESTA output cannot handle.
 
 Microsoft MPI keeps waiting processes busy. Do not start more processes than
 the PC has physical cores, or the run becomes much slower.
@@ -65,5 +69,6 @@ Day la ban SIESTA co MPI chay truc tiep tren Windows, khong can WSL.
 1. Them thu muc bin vao PATH:   $env:PATH = "C:\...\SIESTA-5.4.2-win64-mpi\bin;" + $env:PATH
 2. Vao thu muc co tep .fdf va cac tep gia the (.psf/.psml).
 3. Chay:   $env:OMP_NUM_THREADS = 1
-           mpiexec -n 4 siesta.exe ten_bai.fdf > ten_bai.out
+           mpiexec -n 4 siesta.exe -o ten_bai.out ten_bai.fdf
+   (khong dung dau ">" trong PowerShell: tep ket qua se o dang UTF-16)
 So tien trinh (-n) khong nen vuot qua so loi that cua may.

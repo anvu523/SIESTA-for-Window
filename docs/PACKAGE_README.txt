@@ -19,8 +19,11 @@ How to run (PowerShell)
      cd C:\path\to\my_calculation
 3. Choose the number of OpenMP threads (physical cores is a good value) and run:
      $env:OMP_NUM_THREADS = 6
-     siesta.exe my_system.fdf > my_system.out
+     siesta.exe -o my_system.out my_system.fdf
 
+The -o option makes SIESTA write the output file itself. Do not redirect with
+">" in Windows PowerShell: it stores the output as UTF-16 text, which many
+tools that read SIESTA output cannot handle.
 In cmd.exe the classic form also works:  siesta.exe < my_system.fdf > my_system.out
 
 Also included
@@ -52,6 +55,7 @@ Day la ban SIESTA chay truc tiep tren Windows, khong can WSL.
 1. Them thu muc bin vao PATH:   $env:PATH = "C:\...\SIESTA-5.4.2-win64\bin;" + $env:PATH
 2. Vao thu muc co tep .fdf va cac tep gia the (.psf/.psml).
 3. Chay:   $env:OMP_NUM_THREADS = 6
-           siesta.exe ten_bai.fdf > ten_bai.out
+           siesta.exe -o ten_bai.out ten_bai.fdf
+   (khong dung dau ">" trong PowerShell: tep ket qua se o dang UTF-16)
 Ban nay khong co MPI (dung OpenMP, hoac dung goi rieng SIESTA-5.4.2-win64-mpi).
 Trinh dieu khien QM/MM siesta_qmmm chay duoc.
