@@ -1,6 +1,17 @@
 Native 64-bit Windows builds of [SIESTA](https://siesta-project.org) 5.4.2.
 They run directly on Windows 10/11; WSL, Cygwin or MSYS2 are not needed.
 
+## Changes since v5.4.2-1
+
+- An MPI run driven through a socket (`MD.TypeOfRun master` with
+  `Master.interface socket`, for example with i-PI or the `sockets_parallel`
+  example) now ends on all its processes when the driver asks it to stop.
+  Before, only the first process ended and `mpiexec` stayed behind (patch 0013;
+  the Linux build of SIESTA 5.4.2 has the same problem).
+- The search for a free `INPUT_TMP` file name at start-up gives up with an
+  error message after 1000 failed attempts instead of trying for ever
+  (patch 0010).
+
 ## Downloads
 
 | File | What it is | Needs at run time |
