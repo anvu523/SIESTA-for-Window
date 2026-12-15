@@ -35,6 +35,10 @@ Không có:
 
 ## Cách chạy
 
+Bản dựng sẵn (hai tệp zip, không cần tự build) nằm ở trang
+[Releases](https://github.com/anvu523/SIESTA-for-Window/releases): tải về,
+giải nén ra một thư mục bất kỳ.
+
 Biến thể OpenMP, trong PowerShell:
 
 ```powershell
